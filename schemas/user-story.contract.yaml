@@ -1,0 +1,71 @@
+# Canonical User Story Machine-Verifiable Contract (Level 3)
+# Path: docs/user-stories/slice-P/module-P.M/us-P.M.S.0.yaml
+schema_version: "2.0.0"
+story_id: "us-1.1.0"
+slice_id: "slice-1"
+sprint: "sprint-1"
+module_id: "module-1.1"
+title: "Constant-Time Webhook Signature Verification & Dispatch"
+status: "Todo"                    # Todo | In Progress | Needs Clarification | In Review | Merged
+immutable_shipped: false
+ui_profile: "none"                # Or LUT ID 001..100 from profiles/ui-ux-luts/ when story includes UI
+
+execution_model:
+  thread_placement: "background_multi_thread"   # main_thread | background_single | background_multi_thread
+  sub_50ms_realtime_budget: true
+  max_main_thread_block_ms: 0
+  target_p95_latency_ms: 25                     # Must be < 50ms when sub_50ms_realtime_budget: true
+  worker_strategy: "tokio_spawn_blocking"       # web_worker | rayon_pool | tokio_spawn_blocking | goroutine_pool | process_pool
+  cancellation_and_backpressure:
+    cancellable: true
+    bounded_queue_depth: 128
+    graceful_shutdown_timeout_ms: 5000
+  ui_state_handoff:
+    show_skeleton_after_ms: 300
+
+ffi_assessment:
+  recommended: false
+  rationale: "Not recommended: pure Rust HMAC-SHA256 + subtle::ConstantTimeEq achieves <1ms p95 natively with zero FFI marshaling overhead."
+  bridge_technology: "none"                     # none | pyo3 | napi-rs | wasm-bindgen | uniffi | c-abi | jni | cgo
+  safety_boundary:
+    zero_copy_buffers: true
+    no_panic_across_ffi: true
+    isolated_unsafe_module: "none"
+
+ears_requirements:
+  - id: "REQ-1.1.1"
+    pattern: "WHEN"
+    text: "WHEN a signed webhook payload arrives, the verifier shall reject payloads exceeding 1048576 bytes before parsing."
+    mapped_acs: ["AC-1.1.1"]
+    mapped_tcs: ["TC-1.1.1"]
+  - id: "REQ-1.1.2"
+    pattern: "IF_THEN"
+    text: "IF the timestamp drift exceeds 300 seconds, THEN the verifier shall return WebhookError::ExpiredTimestamp."
+    mapped_acs: ["AC-1.1.2"]
+    mapped_tcs: ["TC-1.1.2"]
+
+non_goals:
+  - "Multi-tenant webhook replay storage (deferred to Slice 2)"
+
+shared_patterns_reused:
+  - "PAT-HMAC-01"
+  - "PAT-ERROR-TAXONOMY-01"
+
+golden_conformance_vectors:
+  - "spec/module-1.1/conformance/webhook-valid.json"
+  - "spec/module-1.1/conformance/webhook-expired.json"
+
+units:
+  - unit_id: "unit-1"
+    contract_file: "units/unit-1.yaml"
+    branch: "feat/us-1.1.0/unit-1-signature-verifier"
+  - unit_id: "unit-2"
+    contract_file: "units/unit-2.yaml"
+    branch: "feat/us-1.1.0/unit-2-event-dispatcher"
+
+triad_governance:
+  leader_agent: "story-leader"
+  implement_subagent: "unit-leader"
+  review_agent: "code-reviewer-council-president"
+  patch_agent: "patch-implementer"
+  max_unfixed_issues_to_merge: 0

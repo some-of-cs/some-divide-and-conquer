@@ -1,0 +1,51 @@
+# Canonical Atomic Function Machine-Verifiable Contract (Level 5)
+# Path: docs/user-stories/slice-P/module-P.M/functions/fn-X.yaml
+schema_version: "2.0.0"
+fn_id: "fn-1.1.1"
+unit_id: "us-1.1.0/unit-1"
+story_id: "us-1.1.0"
+file_path: "src/webhooks/verifier.rs"
+test_file_path: "tests/webhooks/test_verifier.rs"
+
+symbol: "validate_timestamp_drift"
+signature: "pub fn validate_timestamp_drift(header_ts: i64, now_ts: i64, max_drift_secs: i64) -> Result<(), WebhookError>"
+single_responsibility: "Reject webhook timestamps whose absolute drift from now_ts strictly exceeds max_drift_secs."
+
+complexity_budget:
+  max_sloc: 25
+  max_cc: 4
+  max_cogc: 4
+  max_nesting: 1
+  max_params: 3
+
+execution_model:
+  thread_placement: "background_multi_thread"
+  sub_50ms_realtime_budget: true
+  target_p95_latency_ms: 1
+  blocking_io_allowed: false
+
+ffi_assessment:
+  recommended: false
+  unsafe_allowed: false
+
+traceability:
+  implements: ["REQ-1.1.2"]
+  verifies: ["AC-1.1.2", "TC-1.1.2"]
+  mitigates: ["TM-1"]
+  golden_vectors: ["spec/module-1.1/conformance/webhook-expired.json"]
+
+contracts:
+  preconditions:
+    - "max_drift_secs >= 0"
+  postconditions:
+    - "Returns Ok(()) if and only if header_ts.abs_diff(now_ts) <= max_drift_secs as u64"
+  error_cases:
+    - condition: "header_ts.abs_diff(now_ts) > max_drift_secs as u64"
+      returns: "Err(WebhookError::ExpiredTimestamp)"
+
+triad_governance:
+  leader_agent: "function-leader"
+  implement_subagent: "domain-specialist-implementer"
+  review_agent: "code-reviewer"
+  patch_agent: "patch-implementer"
+  cycle_until_zero_issues: true

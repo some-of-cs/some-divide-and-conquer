@@ -1,0 +1,9 @@
+[package]
+name = "desktop-tauri-rust"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+compute-core = { path = "../../crates/compute-core" }
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
