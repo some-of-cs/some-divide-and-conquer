@@ -1,0 +1,13 @@
+# Rule 9: Flexible Job-Scope Routing & Conditional UI/UX Quality Pipeline
+
+0. **Mandatory Job-Scope Selection Gate (Ask First)**: Before starting any phase, ALWAYS ask the user what job is required and lock `--job-scope` in `.agents/job-scope.json`:
+   - `full-stack`: Backend + Frontend + UI/UX Log/LUT + Playwright + 10-Gate Deterministic Engine.
+   - `backend-only` (API / SDK / CLI / Worker): Full spec/decomposition/triad + `<50ms` threading & FFI + deterministic code/security/clone/conformance gates (**auto-skips UI/UX & Playwright with zero overhead**).
+   - `frontend-only`: Frontend modules + API contract mocks (`oasdiff`/Pact) + Log/LUT + Rust WASM Web Workers + `ui_static_linter.py` + `ui_design_metrics.py` + Playwright (**skips backend/DB slices**).
+   - `ui-ux-only`: Brand/Persona/White-Label + Hybrid Top-10 LUT Selection + W3C DTCG `2025.10` tokens + 79-component specs + interactive prototypes + Design Metrics & Playwright (**skips backend logic**).
+   - `cybersecurity-blue-team` / `cybersecurity-red-team` / `devops-sre` / `data-engineering-mlops` / `qa-test-automation` / `mobile-cross-platform` / `desktop-native` / `audit-or-refactor-only`: Activate domain-specific discipline gates and agents.
+1. **Brand, Persona & White-Label Gate (When GUI Active)**: Explicitly confirm Custom Brand + Persona, White-Label Multi-Tenant (W3C DTCG `2025.10` runtime Resolver), or Hybrid mode before LUT selection.
+2. **Hybrid Top-10 LUT Selection**: Run `python3 scripts/quality/recommend_ui_luts.py` (Deterministic Stage-A Hard Vetoes + 6-Dimension Weighted Scoring) before probabilistic brand-fit ranking. Never override a deterministic veto.
+3. **Universal Log + 79-Component Parity**: Seed `PAT-UI-LOG` (W3C DTCG `2025.10`, WCAG 2.2 AA/AAA, APCA `Lc`, CSS Logical Properties, 5 mandatory UI states) + chosen LUT (`profiles/ui-ux-luts/001..100-*.json`) covering all 79 Ant Design v6.7.2 + ProComponents with per-component loading, error, empty, and disabled states.
+4. **Rust WebAssembly / FFI Background Offload**: Heavy UI tasks (`upload`, media decode/EXIF strip/WebP, 10k-row sort/export) MUST run in background Rust WASM Web Workers (Web), UniFFI (Expo Native), or Tauri v2 `spawn_blocking` (Desktop) so the main UI thread stays `<= 16ms` (`0` Long Tasks `>= 50ms`).
+5. **Deterministic UI Quality Gates**: Every GUI PR MUST pass `ui_static_linter.py`, `ui_design_metrics.py` (Ngo Balance/Equilibrium/Regularity + Hasler-Süsstrunk Colorfulness + Shannon Entropy + Whitespace), and `browser_e2e_runner.py` across Desktop (`1440×900`), Tablet (`768×1024`), Mobile (`390×844`), and Reflow (`320×568`) in LTR & RTL with tri-device video/screenshot evidence.

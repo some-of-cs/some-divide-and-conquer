@@ -1,0 +1,51 @@
+# Canonical Unit Implementer Machine-Verifiable Contract (Level 4)
+# Path: docs/user-stories/slice-P/module-P.M/units/unit-i.yaml
+schema_version: "2.0.0"
+unit_id: "us-1.1.0/unit-1"
+story_id: "us-1.1.0"
+slice_id: "slice-1"
+sprint: "sprint-1"
+branch: "feat/us-1.1.0/unit-1-signature-verifier"
+worktree: ".worktrees/feat-us-1.1.0-unit-1-signature-verifier"
+
+disjoint_owned_files:
+  production:
+    - "src/webhooks/verifier.rs"
+  tests:
+    - "tests/webhooks/test_verifier.rs"
+
+shared_patterns_required:
+  - id: "PAT-HMAC-01"
+    import_path: "crate::core::crypto::constant_time_eq"
+    rule: "Forbidden to re-implement constant-time comparison locally."
+
+exports:
+  - symbol: "verify_webhook_signature"
+    visibility: "pub"
+  - symbol: "validate_timestamp_drift"
+    visibility: "pub"
+
+execution_model:
+  thread_placement: "background_multi_thread"
+  sub_50ms_realtime_budget: true
+  target_p95_latency_ms: 10
+
+ffi_assessment:
+  recommended: false
+  bridge_technology: "none"
+
+functions:
+  - fn_id: "fn-1.1.1"
+    contract_file: "../functions/fn-1.1.1.yaml"
+    symbol: "validate_timestamp_drift"
+  - fn_id: "fn-1.1.2"
+    contract_file: "../functions/fn-1.1.2.yaml"
+    symbol: "verify_webhook_signature"
+
+triad_governance:
+  leader_agent: "unit-leader"
+  implement_subagent: "function-leader"
+  specialist_agent: "rust-refactoring-specialist"
+  review_council: ["code-reviewer", "application-security-engineer", "test-automation-engineer"]
+  patch_agent: "patch-implementer"
+  cycle_until_zero_issues: true
