@@ -1,0 +1,76 @@
+# Canonical Polyglot Atomic Construct Machine-Verifiable Contract (Level 5)
+# Path: docs/user-stories/slice-P/module-P.M/constructs/slot-X.yaml
+schema_version: "2.1.0"
+
+lineage:
+  project: "payments"
+  slice_id: "S1"
+  module_id: "M2"
+  story_id: "US3"
+  unit_id: "U4"
+  slot_id: "slot-1.2.3.4.1"
+  parent_branch: "feat/s1-m2-us3-u4"
+  branch: "feat/s1-m2-us3-u4-fn-validate-token"
+
+language: "kotlin" # rust | kotlin | swift | typescript | go | python
+construct_kind: "fn" # fn | struct | enum | trait | sealed | protocol | class | macro | const | type
+dmn_construct_rule: "DMN-C01" # DMN-C01..C13 rationale ID
+dmn_rationale: "Pure stateless token validation routine; no state machine or sum-type representation required."
+why_generics_insufficient: null # REQUIRED non-null string if construct_kind == "macro"
+
+file_path: "src/main/kotlin/auth/TokenVerifier.kt"
+test_file_path: "src/test/kotlin/auth/TokenVerifierTest.kt"
+symbol: "validateToken"
+signature: "fun validateToken(token: SignedJwt, nowEpochSec: Long, maxDriftSec: Long): Result<TokenClaims>"
+typed_hole_marker: 'TODO("slot:slot-1.2.3.4.1")'
+
+behavior:
+  responsibility: "Verify JWT cryptographic signature, expiration window, and clock-skew tolerance."
+  operations:
+    - "Decode JWT header and confirm algorithm matches HS256/EdDSA allowlist."
+    - "Verify signature in constant time against active key ring."
+    - "Reject tokens whose exp + maxDriftSec < nowEpochSec."
+  non_goals:
+    - "Does not fetch remote JWKS keys over the network."
+
+complexity_budget:
+  max_sloc: 35
+  max_cc: 6
+  max_cogc: 8
+  max_nesting: 2
+  max_params: 3
+
+execution_model:
+  thread_placement: "background_multi_thread"
+  sub_50ms_realtime_budget: true
+  target_p95_latency_ms: 2
+  blocking_io_allowed: false
+
+dependencies:
+  depends_on: ["slot-1.2.3.1.1"]
+  unblocks: ["slot-1.2.3.4.2", "unit-1.2.3.4"]
+  is_root_contract: false
+
+traceability:
+  implements: ["REQ-1.2.3"]
+  verifies: ["AC-1.2.3", "TC-1.2.3"]
+  mitigates: ["TM-1"]
+  golden_vectors: ["spec/module-1.2/conformance/jwt-expired.json"]
+
+contracts:
+  preconditions:
+    - "maxDriftSec >= 0"
+  postconditions:
+    - "Returns Result.success(TokenClaims) iff signature is valid and token is within drift window."
+  error_cases:
+    - condition: "Signature verification fails"
+      returns: "Result.failure(AuthError.InvalidSignature)"
+    - condition: "exp + maxDriftSec < nowEpochSec"
+      returns: "Result.failure(AuthError.ExpiredToken)"
+
+triad_governance:
+  leader_agent: "construct-leader"
+  implement_subagent: "domain-specialist-implementer"
+  review_agent: "code-reviewer"
+  patch_agent: "patch-implementer"
+  cycle_until_zero_issues: true

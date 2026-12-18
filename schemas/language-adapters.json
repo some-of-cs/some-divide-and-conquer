@@ -1,0 +1,175 @@
+{
+  "schema_version": "2.1.0",
+  "description": "Polyglot Language Adapter Registry for Phase 1.75 Compiling Skeletons, DMN-C01..C13 Construct Mapping, Interface Pipelining, and Gate G0 Lints.",
+  "adapters": {
+    "rust": {
+      "display_name": "Rust",
+      "file_extensions": [".rs"],
+      "typed_hole_template": "todo!(\"slot:{slot_id}\")",
+      "typed_hole_regex": "todo!\\(\\s*\"slot:([A-Za-z0-9_.:-]+)\"\\s*\\)",
+      "skeleton_verify_cmd": ["cargo", "check", "--workspace", "--all-targets"],
+      "interface_artifact": ".rmeta",
+      "interface_pipelining_cmd": ["cargo", "check", "--workspace", "--emit=metadata"],
+      "lint_cmd": ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
+      "recommended_lints": [
+        "clippy::struct_excessive_bools",
+        "clippy::fn_params_excessive_bools",
+        "clippy::large_enum_variant",
+        "clippy::result_large_err",
+        "clippy::too_many_arguments"
+      ],
+      "construct_map": {
+        "fn": "fn",
+        "newtype": "struct(T)",
+        "dto": "struct",
+        "adt": "enum",
+        "contract": "trait",
+        "typestate": "struct<State>",
+        "macro": "macro_rules!",
+        "codegen": "proc_macro",
+        "const": "const",
+        "type_alias": "type"
+      }
+    },
+    "kotlin": {
+      "display_name": "Kotlin",
+      "file_extensions": [".kt", ".kts"],
+      "typed_hole_template": "TODO(\"slot:{slot_id}\")",
+      "typed_hole_regex": "TODO\\(\\s*\"slot:([A-Za-z0-9_.:-]+)\"\\s*\\)",
+      "skeleton_verify_cmd": ["./gradlew", "compileKotlin", "compileTestKotlin"],
+      "interface_artifact": "compile-abi.jar",
+      "interface_pipelining_cmd": ["./gradlew", "compileKotlin", "--build-cache"],
+      "lint_cmd": ["./gradlew", "detekt", "ktlintCheck"],
+      "recommended_lints": [
+        "TooManyFunctions",
+        "LongParameterList",
+        "ComplexCondition",
+        "CyclomaticComplexMethod"
+      ],
+      "construct_map": {
+        "fn": "fun",
+        "newtype": "@JvmInline value class",
+        "dto": "data class",
+        "adt": "sealed interface",
+        "contract": "interface",
+        "typestate": "sealed class state machine",
+        "macro": "KSP processor",
+        "codegen": "KSP / compiler plugin",
+        "const": "const val",
+        "type_alias": "typealias"
+      }
+    },
+    "swift": {
+      "display_name": "Swift",
+      "file_extensions": [".swift"],
+      "typed_hole_template": "fatalError(\"slot:{slot_id}\")",
+      "typed_hole_regex": "fatalError\\(\\s*\"slot:([A-Za-z0-9_.:-]+)\"\\s*\\)",
+      "skeleton_verify_cmd": ["swift", "build", "--build-tests"],
+      "interface_artifact": ".swiftinterface",
+      "interface_pipelining_cmd": ["swift", "build", "-Xswiftc", "-emit-module-interface"],
+      "lint_cmd": ["swiftlint", "lint", "--strict"],
+      "recommended_lints": [
+        "cyclomatic_complexity",
+        "function_parameter_count",
+        "large_tuple",
+        "nesting"
+      ],
+      "construct_map": {
+        "fn": "func",
+        "newtype": "struct",
+        "dto": "struct",
+        "adt": "enum",
+        "contract": "protocol",
+        "typestate": "noncopyable/phantom struct",
+        "macro": "@freestanding / @attached macro",
+        "codegen": "SwiftSyntax macro target",
+        "const": "let / static let",
+        "type_alias": "typealias"
+      }
+    },
+    "typescript": {
+      "display_name": "TypeScript",
+      "file_extensions": [".ts", ".tsx"],
+      "typed_hole_template": "throw new Error(\"slot:{slot_id}\");",
+      "typed_hole_regex": "throw\\s+new\\s+Error\\(\\s*[\"']slot:([A-Za-z0-9_.:-]+)[\"']\\s*\\)",
+      "skeleton_verify_cmd": ["npx", "tsc", "--noEmit"],
+      "interface_artifact": ".d.ts",
+      "interface_pipelining_cmd": ["npx", "tsc", "--emitDeclarationOnly"],
+      "lint_cmd": ["npx", "eslint", "."],
+      "recommended_lints": [
+        "@typescript-eslint/switch-exhaustiveness-check",
+        "@typescript-eslint/no-extraneous-class",
+        "complexity",
+        "max-params"
+      ],
+      "construct_map": {
+        "fn": "function",
+        "newtype": "branded type",
+        "dto": "interface / type",
+        "adt": "discriminated union",
+        "contract": "interface",
+        "typestate": "generic state type",
+        "macro": "build-time codegen",
+        "codegen": "ts-morph / codegen",
+        "const": "export const",
+        "type_alias": "type"
+      }
+    },
+    "go": {
+      "display_name": "Go",
+      "file_extensions": [".go"],
+      "typed_hole_template": "panic(\"slot:{slot_id}\")",
+      "typed_hole_regex": "panic\\(\\s*\"slot:([A-Za-z0-9_.:-]+)\"\\s*\\)",
+      "skeleton_verify_cmd": ["go", "build", "./..."],
+      "interface_artifact": "exportdata",
+      "interface_pipelining_cmd": ["go", "test", "-run=^$", "./..."],
+      "lint_cmd": ["golangci-lint", "run"],
+      "recommended_lints": [
+        "exhaustive",
+        "exhaustruct",
+        "interfacebloat",
+        "gocyclo"
+      ],
+      "construct_map": {
+        "fn": "func",
+        "newtype": "defined type",
+        "dto": "struct",
+        "adt": "sealed interface + structs",
+        "contract": "interface",
+        "typestate": "typed builder structs",
+        "macro": "go:generate",
+        "codegen": "go:generate",
+        "const": "const",
+        "type_alias": "type ="
+      }
+    },
+    "python": {
+      "display_name": "Python",
+      "file_extensions": [".py"],
+      "typed_hole_template": "raise NotImplementedError(\"slot:{slot_id}\")",
+      "typed_hole_regex": "raise\\s+NotImplementedError\\(\\s*[\"']slot:([A-Za-z0-9_.:-]+)[\"']\\s*\\)",
+      "skeleton_verify_cmd": ["pyright"],
+      "interface_artifact": ".pyi",
+      "interface_pipelining_cmd": ["stubgen", "src"],
+      "lint_cmd": ["ruff", "check", "."],
+      "recommended_lints": [
+        "FBT001",
+        "PLR0913",
+        "B024",
+        "C901"
+      ],
+      "construct_map": {
+        "fn": "def",
+        "newtype": "typing.NewType",
+        "dto": "@dataclass(frozen=True)",
+        "adt": "Union of @dataclass variants",
+        "contract": "typing.Protocol",
+        "typestate": "Generic[StateT] dataclass",
+        "macro": "decorator / codegen",
+        "codegen": "codegen script",
+        "const": "Final",
+        "type_alias": "TypeAlias"
+      }
+    }
+  }
+}
