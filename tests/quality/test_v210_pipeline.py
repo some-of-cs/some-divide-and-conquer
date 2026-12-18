@@ -39,6 +39,12 @@ SAMPLE_BLUEPRINT = {
             "branch": "feat/s1-m2-us3-u1-sealed-auth-error",
             "parent_branch": "feat/s1-m2-us3-u1",
             "head_sha": "abc12345",
+            "ai_review": {
+                "implementer_agent_id": "impl-subagent-1",
+                "reviewer_agent_id": "reviewer-subagent-2",
+                "verdict": "APPROVED",
+                "cycles_completed": 2,
+            },
             "is_root_contract": True,
             "depends_on": [],
             "unblocks": ["slot-1.2.3.4.1", "slot-1.2.3.4.2"],
@@ -226,6 +232,7 @@ class TestV210Pipeline(unittest.TestCase):
             self.assertTrue((site_dir / "blueprint-bundle.json").exists())
             self.assertEqual(bundle["roadmap"][0]["node_id"], "slot-1.2.3.1.1")
             self.assertIn("ROOT CONTRACT", bundle["roadmap"][0]["badges"])
+            self.assertIn("AI APPROVED", bundle["roadmap"][0]["badges"])
 
             dag_path = root / "task-graph.json"
             dag = task_dag_compiler.compile_blueprint(SAMPLE_BLUEPRINT)
@@ -240,6 +247,11 @@ class TestV210Pipeline(unittest.TestCase):
                         "branch": "feat/s1-m2-us3-u1-sealed-auth-error",
                         "parent_branch": "feat/s1-m2-us3-u1",
                         "head_sha": "abc12345",
+                        "ai_review": {
+                            "implementer_agent_id": "impl-subagent-1",
+                            "reviewer_agent_id": "reviewer-subagent-2",
+                            "verdict": "APPROVED",
+                        },
                         "action": "approve",
                     }
                 )
@@ -265,6 +277,32 @@ class TestV210Pipeline(unittest.TestCase):
             self.assertEqual(out["processed"], 2)
             self.assertEqual(out["results"][0]["status"], "MERGED_DRY_RUN")
             self.assertEqual(out["results"][1]["status"], "PATCH_INJECTED")
+
+            # Verify self-review (same agent implementing and judging) is hard-blocked
+            bad_dec = root / "bad-decisions.jsonl"
+            bad_dec.write_text(
+                json.dumps(
+                    {
+                        "node_id": "slot-1.2.3.1.1",
+                        "task_id": "slot-1.2.3.1.1::review",
+                        "branch": "feat/s1-m2-us3-u1-sealed-auth-error",
+                        "parent_branch": "feat/s1-m2-us3-u1",
+                        "head_sha": "abc12345",
+                        "ai_review": {
+                            "implementer_agent_id": "agent-A",
+                            "reviewer_agent_id": "agent-A",
+                            "verdict": "APPROVED",
+                        },
+                        "action": "approve",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            blocked = process_review_decisions.process_decisions(
+                bad_dec, dag_path, root / "feedback2.json", dry_run=True
+            )
+            self.assertEqual(blocked["results"][0]["status"], "BLOCKED_SELF_REVIEW_VIOLATION")
 
 
 if __name__ == "__main__":

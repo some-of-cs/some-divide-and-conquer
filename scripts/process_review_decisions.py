@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Zero-AI Review Decision Processor (Approve -> Merge Up | Reject -> Patch Inject).
+"""Zero-AI Review Decision Processor (Independent AI Review -> Human Approve Merge Up | Reject Patch Inject).
 
 Drains `.agents/reviews/decisions-queue.jsonl` emitted by the Blueprint Review Portal:
-  - On `approve`: validates exact `head_sha`, green deterministic gates, and child-complete
-    invariant, then merges `branch` into `parent_branch` (L5->L4->L3->L2->L1->main) and
-    updates `.agents/dag/task-graph.json`.
+  - On `approve`: enforces that an independent AI reviewer subagent
+    (`reviewer_agent_id != implementer_agent_id`) issued `APPROVED` after the
+    Implement -> Review -> Patch cycle, validates exact `head_sha`, then merges
+    `branch` into `parent_branch` (L5->L4->L3->L2->L1->main) and updates `task-graph.json`.
   - On `reject`: records structured feedback in `.agents/reviews/human-review-feedback.json`
     and calls `task_dag_compiler.expand_patch` to atomically inject `(patch -> re-review)`
     for the next epoch without blocking sibling work.
@@ -68,6 +69,31 @@ def process_decisions(
         expected_sha = dec.get("head_sha", "")
 
         if action == "approve":
+            ai_rev = dec.get("ai_review", {})
+            impl_id = str(ai_rev.get("implementer_agent_id", "")).strip()
+            rev_id = str(ai_rev.get("reviewer_agent_id", "")).strip()
+            verdict = str(ai_rev.get("verdict", "")).upper()
+            if impl_id and rev_id and impl_id == rev_id:
+                results.append(
+                    {
+                        "node_id": dec["node_id"],
+                        "action": "approve",
+                        "status": "BLOCKED_SELF_REVIEW_VIOLATION",
+                        "reason": "Implementer agent cannot judge its own code; requires independent reviewer subagent.",
+                    }
+                )
+                continue
+            if verdict != "APPROVED" or not rev_id:
+                results.append(
+                    {
+                        "node_id": dec["node_id"],
+                        "action": "approve",
+                        "status": "BLOCKED_AI_REVIEW_REQUIRED",
+                        "reason": "Independent AI Reviewer must issue APPROVED after Implement -> Review -> Patch loop before human merge-up.",
+                    }
+                )
+                continue
+
             if not dry_run and repo_root is not None:
                 live_sha = _git_rev_parse(repo_root, branch)
                 if expected_sha and live_sha and not live_sha.startswith(expected_sha):

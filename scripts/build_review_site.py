@@ -182,6 +182,12 @@ def order_roadmap(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
             badges.append(f"UNBLOCKS {len(item['unblocks'])}")
         if item.get("missing_cochange"):
             badges.append("CO-CHANGE MISSING")
+        if item.get("self_review_violation"):
+            badges.append("SELF-REVIEW BLOCKED")
+        elif item.get("ai_review_passed"):
+            badges.append("AI APPROVED")
+        else:
+            badges.append("AWAITING AI REVIEW")
         item["badges"] = badges
 
         est_min = float(item["estimated_minutes"])
@@ -237,6 +243,12 @@ def build_bundle(blueprint: dict[str, Any], bridge_endpoint: str | None = None) 
         ]
         gates = raw.get("gates", {"G0": {"passed": True, "summary": "Build & lint clean"}})
         gates_passed = all(g.get("passed", False) for g in gates.values()) if gates else True
+        ai_rev = raw.get("ai_review", {})
+        impl_id = str(ai_rev.get("implementer_agent_id", "")).strip()
+        rev_id = str(ai_rev.get("reviewer_agent_id", "")).strip()
+        verdict = str(ai_rev.get("verdict", "PENDING")).upper()
+        self_review_violation = bool(impl_id and rev_id and impl_id == rev_id)
+        ai_review_passed = (verdict == "APPROVED") and bool(rev_id) and not self_review_violation
 
         enriched.append(
             {
@@ -270,6 +282,15 @@ def build_bundle(blueprint: dict[str, Any], bridge_endpoint: str | None = None) 
                 "diff": raw.get("diff", ""),
                 "gates": gates,
                 "gates_passed": gates_passed,
+                "ai_review": {
+                    "implementer_agent_id": impl_id,
+                    "reviewer_agent_id": rev_id,
+                    "verdict": verdict,
+                    "cycles_completed": int(ai_rev.get("cycles_completed", 1)),
+                    "summary": str(ai_rev.get("summary", "")),
+                },
+                "self_review_violation": self_review_violation,
+                "ai_review_passed": ai_review_passed,
                 "pr_title": render_pr_body.render_pr_title(meta_for_pr),
                 "pr_labels": render_pr_body.render_pr_labels(meta_for_pr),
             }

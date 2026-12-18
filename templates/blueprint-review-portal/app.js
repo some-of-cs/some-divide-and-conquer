@@ -1,6 +1,7 @@
 /* Zero-AI Static Blueprint Review Portal (SDAC v2.1.0)
  * Consumes deterministically compiled `blueprint-bundle.json`.
- * Supports Guided 6-Stage Review Roadmap, Approve & Merge Up, and Reject & Patch Injection.
+ * Supports Guided 6-Stage Review Roadmap, Independent AI Review Gate,
+ * Approve & Merge Up, and Reject & Patch Injection.
  */
 
 const state = {
@@ -97,7 +98,7 @@ function renderRoadmap() {
     const statusCls = decision === "approve" ? "status-approved" : decision === "reject" ? "status-rejected" : "";
     const badges = (item.badges || [])
       .map((b) => {
-        const cls = b.includes("ROOT") ? "badge-contract" : b.includes("MISSING") || b.includes("CYCLE") ? "badge-warn" : "";
+        const cls = b.includes("ROOT") ? "badge-contract" : b.includes("MISSING") || b.includes("CYCLE") || b.includes("BLOCKED") ? "badge-warn" : "";
         return `<span class="badge ${cls}">${esc(b)}</span>`;
       })
       .join("");
@@ -182,18 +183,28 @@ function renderInspector() {
 
   const alerts = [];
   const gatesPassing = item.gates_passed !== false;
+  const aiReviewPassed = item.ai_review_passed === true;
+  const selfReviewViolation = item.self_review_violation === true;
+  const aiRev = item.ai_review || {};
   const unmergedChildren = item.unmerged_children || [];
-  if (!gatesPassing) alerts.push(`<div class="alert alert-err">Blocked: Deterministic gates failed. Fix before approving.</div>`);
+  if (!gatesPassing) {
+    alerts.push(`<div class="alert alert-err">Blocked: Deterministic gates failed. Fix before approving.</div>`);
+  }
+  if (selfReviewViolation) {
+    alerts.push(`<div class="alert alert-err">Blocked: Self-review violation (implementer ${esc(aiRev.implementer_agent_id)} cannot judge its own code). Spawn an independent reviewer subagent.</div>`);
+  } else if (!aiReviewPassed) {
+    alerts.push(`<div class="alert alert-err">Blocked: Awaiting independent AI Reviewer approval (current verdict: ${esc(aiRev.verdict || "PENDING")}). Implement -> Review -> Patch loop must finish first.</div>`);
+  }
   if (unmergedChildren.length > 0) {
     alerts.push(`<div class="alert alert-err">Waiting on ${unmergedChildren.length} unmerged child branch(es): ${esc(unmergedChildren.join(", "))}</div>`);
   }
-  if (gatesPassing && unmergedChildren.length === 0) {
-    alerts.push(`<div class="alert alert-ok">All deterministic gates green · SHA locked (${esc((item.head_sha || "").slice(0, 8))})</div>`);
+  if (gatesPassing && aiReviewPassed && !selfReviewViolation && unmergedChildren.length === 0) {
+    alerts.push(`<div class="alert alert-ok">Independent AI Reviewer (${esc(aiRev.reviewer_agent_id)}) APPROVED after ${aiRev.cycles_completed || 1} cycle(s) · Gates green · Ready for your final merge-up click (${esc((item.head_sha || "").slice(0, 8))})</div>`);
   }
   document.getElementById("guardrail-alerts").innerHTML = alerts.join("");
 
   const approveBtn = document.getElementById("btn-approve");
-  approveBtn.disabled = !gatesPassing || unmergedChildren.length > 0;
+  approveBtn.disabled = !gatesPassing || !aiReviewPassed || selfReviewViolation || unmergedChildren.length > 0;
 }
 
 function recordDecision(action, extra = {}) {
@@ -208,6 +219,7 @@ function recordDecision(action, extra = {}) {
     parent_branch: item.parent_branch,
     head_sha: item.head_sha || "",
     epoch: item.epoch || 1,
+    ai_review: item.ai_review || {},
     action,
     ...extra,
   };
