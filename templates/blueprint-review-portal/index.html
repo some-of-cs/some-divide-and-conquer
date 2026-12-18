@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Blueprint Review Portal — Some Divide-and-Conquer v2.1.0</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="badge badge-version">SDAC v2.1.0</span>
+      <h1 id="project-title">Loading Blueprint...</h1>
+      <span id="slice-badge" class="badge badge-slice"></span>
+    </div>
+    <div class="topbar-controls">
+      <div class="progress-pill" id="progress-pill">Reviewed 0/0 · 0 min left</div>
+      <select id="order-mode" title="Review Traversal Mode">
+        <option value="bottom-up">Bottom-Up (Default)</option>
+        <option value="top-down">Top-Down</option>
+        <option value="tests-first">Tests-First</option>
+      </select>
+      <button id="btn-autonomy" class="btn btn-ghost" title="Configure per-tier autonomy">Autonomy Dial</button>
+      <button id="btn-export-decisions" class="btn btn-secondary" title="Download decisions-queue.jsonl">Export Decisions</button>
+    </div>
+  </header>
+
+  <section id="autonomy-panel" class="autonomy-panel hidden">
+    <div class="autonomy-header">
+      <strong>Per-Tier Promotion Autonomy</strong>
+      <span class="muted">Choose whether each tier waits for your Approve click or auto-promotes when all deterministic gates pass.</span>
+    </div>
+    <div class="autonomy-grid" id="autonomy-grid"></div>
+  </section>
+
+  <main class="workbench">
+    <aside class="roadmap-rail">
+      <div class="rail-header">
+        <h2>Guided Review Roadmap</h2>
+        <span class="muted small">Shortcuts: <code>j</code>/<code>k</code> nav · <code>a</code> approve · <code>r</code> reject</span>
+      </div>
+      <div id="roadmap-list" class="roadmap-list"></div>
+    </aside>
+
+    <section class="inspector-pane">
+      <div id="lineage-bar" class="lineage-bar"></div>
+      <div id="micro-brief" class="micro-brief"></div>
+
+      <div class="tabs">
+        <button class="tab active" data-tab="diff">Code Diff</button>
+        <button class="tab" data-tab="contract">Contract &amp; Behavior</button>
+        <button class="tab" data-tab="gates">Deterministic Gates</button>
+        <button class="tab" data-tab="pr">Standard PR Preview</button>
+      </div>
+
+      <div id="tab-content" class="tab-content"></div>
+    </section>
+
+    <aside class="action-rail">
+      <div class="card">
+        <h3>Promotion &amp; Review Decision</h3>
+        <div id="promotion-target" class="promotion-target"></div>
+        <div id="guardrail-alerts" class="guardrail-alerts"></div>
+
+        <div class="decision-actions">
+          <button id="btn-approve" class="btn btn-approve">Approve &amp; Merge Up (a)</button>
+          <button id="btn-reject-open" class="btn btn-reject">Reject &amp; Dispatch Patch (r)</button>
+        </div>
+
+        <div id="reject-drawer" class="reject-drawer hidden">
+          <label for="reject-mode">Remediation Mode</label>
+          <select id="reject-mode">
+            <option value="patch">Targeted Patch (patch-implementer)</option>
+            <option value="clean-regen">Clean Slot Regeneration (reset to typed hole)</option>
+          </select>
+
+          <label for="reject-pin">Pinned Symbol / Line (optional)</label>
+          <input id="reject-pin" type="text" placeholder="e.g. validateToken:L42" />
+
+          <label for="reject-reason">Rejection Reason (required)</label>
+          <textarea id="reject-reason" rows="4" placeholder="Describe the invariant, edge case, or bug to fix..."></textarea>
+
+          <div class="drawer-actions">
+            <button id="btn-reject-submit" class="btn btn-reject">Dispatch Patch Task</button>
+            <button id="btn-reject-cancel" class="btn btn-ghost">Cancel</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Decision Queue (<span id="queue-count">0</span>)</h3>
+        <p class="muted small">Decisions apply live via local bridge or export to <code>.agents/reviews/decisions-queue.jsonl</code> for <code>process_review_decisions.py</code>.</p>
+        <ul id="decision-log" class="decision-log"></ul>
+      </div>
+    </aside>
+  </main>
+
+  <script src="./app.js"></script>
+</body>
+</html>
