@@ -2,8 +2,8 @@
 """Zero-AI Hybrid C Blueprint Materializer (GPU Pre-Allocation Grid).
 
 Pre-allocates all folders, dedicated files, barrel re-exports, shared-slot
-sentinel files, and per-task Context Mind Map + Validation Layers + Multi-Sign-Off
-cards before any subagent launches.
+sentinel files, and per-task Context Mind Map (with explicit BLOCKED BY edges)
++ 5-Layer Validation + Multi-Sign-Off cards in topological unblocked-first order.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -74,22 +75,83 @@ def write_barrel(barrel_dir: Path, language: str, module_names: list[str], dry_r
     return target
 
 
-def render_task_card(task: dict[str, Any], used_by: list[str]) -> str:
+def compute_topological_waves(tasks: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, list[str]]]:
+    """Order tasks so unblocked (Wave 0) & highest-fanout blockers come FIRST,
+    and tasks BLOCKED BY other tasks are pushed to later waves at the end."""
+    by_id = {t["node_id"]: t for t in tasks}
+    used_by: dict[str, list[str]] = {t["node_id"]: [] for t in tasks}
+    in_degree: dict[str, int] = {t["node_id"]: 0 for t in tasks}
+
+    for t in tasks:
+        nid = t["node_id"]
+        for dep in t.get("depends_on", []):
+            if dep in by_id:
+                used_by[dep].append(nid)
+                in_degree[nid] += 1
+
+    wave: dict[str, int] = {}
+    q: deque[str] = deque(
+        sorted(
+            [nid for nid, deg in in_degree.items() if deg == 0],
+            key=lambda x: (-len(used_by[x]), -int(by_id[x].get("priority", by_id[x].get("risk_score", 50))), x),
+        )
+    )
+    for nid in q:
+        wave[nid] = 0
+
+    ordered_ids: list[str] = []
+    while q:
+        cur = q.popleft()
+        ordered_ids.append(cur)
+        next_ready: list[str] = []
+        for child in used_by[cur]:
+            in_degree[child] -= 1
+            wave[child] = max(wave.get(child, 0), wave[cur] + 1)
+            if in_degree[child] == 0:
+                next_ready.append(child)
+        next_ready.sort(
+            key=lambda x: (wave[x], -len(used_by[x]), -int(by_id[x].get("priority", by_id[x].get("risk_score", 50))), x)
+        )
+        q.extend(next_ready)
+
+    if len(ordered_ids) != len(tasks):
+        cyclic = sorted(set(by_id.keys()) - set(ordered_ids))
+        raise ValueError(f"Dependency cycle detected among tasks: {', '.join(cyclic)}")
+
+    ordered_ids.sort(
+        key=lambda x: (wave[x], -len(used_by[x]), -int(by_id[x].get("priority", by_id[x].get("risk_score", 50))), x)
+    )
+    return [by_id[nid] for nid in ordered_ids], wave, used_by
+
+
+def render_task_card(task: dict[str, Any], used_by: list[str], wave_idx: int, order_idx: int) -> str:
     nid = task["node_id"]
     cur_id = sanitize_ident(nid)
-    upstream = list(task.get("depends_on", []))
+    blockers = list(task.get("depends_on", []))
     pats = ", ".join(f"`{p}`" for p in task.get("shared_patterns", [])) or "_none_"
     marker = task.get("slot_marker") or "N/A (dedicated_file)"
     req_rev = int(task.get("required_reviewers", 1))
 
-    mm_lines = ["flowchart LR", f'  {cur_id}["{nid} ({task.get("tier", "L5")})"]']
-    for dep in upstream:
-        did = sanitize_ident(dep)
-        mm_lines.append(f'  {did}["Upstream: {dep}"] --> {cur_id}')
+    if blockers:
+        readiness_banner = (
+            f"> **BLOCKED (Wave {wave_idx}) — DO NOT START** until all upstream blockers finish (`AI_APPROVED` / `MERGED`): "
+            + ", ".join(f"`{b}`" for b in blockers)
+        )
+    else:
+        readiness_banner = "> **READY NOW (Wave 0 — Zero Blockers)** — Safe to claim and execute immediately."
+
+    mm_lines = ["flowchart LR"]
+    if blockers:
+        mm_lines.append(f'  {cur_id}["{nid} (Wave {wave_idx} · BLOCKED)"]')
+        for b in blockers:
+            bid = sanitize_ident(b)
+            mm_lines.append(f'  {bid}["Blocker: {b}"] -->|"BLOCKED BY (must finish first)"| {cur_id}')
+    else:
+        mm_lines.append(f'  {cur_id}["{nid} (Wave 0 · READY NOW)"]')
     for nxt in used_by:
         xid = sanitize_ident(nxt)
-        mm_lines.append(f'  {cur_id} --> {xid}["Downstream: {nxt}"]')
-    if not upstream and not used_by:
+        mm_lines.append(f'  {cur_id} -->|"UNBLOCKS"| {xid}["Downstream: {nxt}"]')
+    if not blockers and not used_by:
         mm_lines.append(f'  {cur_id} --> standalone["Standalone Leaf"]')
     mind_map_block = "\n".join(mm_lines)
 
@@ -118,13 +180,15 @@ def render_task_card(task: dict[str, Any], used_by: list[str]) -> str:
         f"| {idx} | `#e1` | _pending_ | — | `reviewer-{idx}` | — | — | — | — |"
         for idx in range(1, req_rev + 1)
     )
-    up_str = ", ".join(f"`{d}`" for d in upstream) or "_none_"
+    up_str = ", ".join(f"`{b}`" for b in blockers) or "_none (ready immediately)_"
     down_str = ", ".join(f"`{u}`" for u in used_by) or "_none_"
 
     return (
         f"# Task Specification, Context Mind Map & Multi-Sign-Off Ledger: `{nid}`\n\n"
+        f"{readiness_banner}\n\n"
         f"| Field | Value |\n| :--- | :--- |\n"
         f"| **Task ID** | `{nid}` |\n"
+        f"| **Execution Wave / Order** | `Wave {wave_idx}` · Queue Rank `#{order_idx + 1}` |\n"
         f"| **Tier / Parent** | `{task.get('tier', 'L5')}` -> `{task.get('parent_node_id') or 'root'}` |\n"
         f"| **Title** | {task.get('title', nid)} |\n"
         f"| **Write Mode (Hybrid C)** | `{task.get('write_mode', 'dedicated_file')}` |\n"
@@ -132,10 +196,10 @@ def render_task_card(task: dict[str, Any], used_by: list[str]) -> str:
         f"| **Slot Marker** | `{marker}` |\n"
         f"| **Shared Patterns** | {pats} |\n"
         f"| **Required Independent Reviewers** | `{req_rev}` |\n\n"
-        f"## 1. Task Context Mind Map (Upstream -> Current -> Downstream)\n\n"
+        f"## 1. Task Context Mind Map (Blocked By -> Current -> Unblocks)\n\n"
         f"```mermaid\n{mind_map_block}\n```\n\n"
-        f"- **Uses From (Upstream Tasks):** {up_str}\n"
-        f"- **Used By (Downstream Tasks):** {down_str}\n\n"
+        f"- **Blocked By (Must Finish First):** {up_str}\n"
+        f"- **Unblocks (Downstream Tasks):** {down_str}\n\n"
         f"## 2. Validation Layers & Critical Scenarios\n\n"
         f"| Validation Layer | Required Enforcement |\n| :--- | :--- |\n{val_md}\n\n"
         f"| Scenario ID | Category | Given | When | Expected Then | Golden Vector |\n"
@@ -157,24 +221,22 @@ def render_task_card(task: dict[str, Any], used_by: list[str]) -> str:
 
 
 def materialize(blueprint: dict[str, Any], repo_root: Path, dry_run: bool = False, force: bool = False) -> dict[str, Any]:
-    tasks = blueprint.get("tasks") or blueprint.get("items") or []
+    raw_tasks = blueprint.get("tasks") or blueprint.get("items") or []
+    ordered_tasks, wave_map, used_by_map = compute_topological_waves(raw_tasks)
+
     created_files: list[str] = []
     skipped_files: list[str] = []
     barrels: dict[tuple[Path, str], list[str]] = {}
     shared_slots: dict[Path, list[dict[str, Any]]] = {}
     manifest_tasks: list[dict[str, Any]] = []
 
-    used_by_map: dict[str, list[str]] = {t["node_id"]: [] for t in tasks}
-    for t in tasks:
-        for dep in t.get("depends_on", []):
-            used_by_map.setdefault(dep, []).append(t["node_id"])
-
     for rel_dir in blueprint.get("directories", []):
         if not dry_run:
             (repo_root / rel_dir).mkdir(parents=True, exist_ok=True)
 
-    for task in tasks:
+    for order_idx, task in enumerate(ordered_tasks):
         node_id = task["node_id"]
+        wave_idx = wave_map[node_id]
         write_mode = task.get("write_mode", "dedicated_file")
         file_path = repo_root / task["file_path"]
         lang = task.get("language", "rust")
@@ -201,10 +263,18 @@ def materialize(blueprint: dict[str, Any], repo_root: Path, dry_run: bool = Fals
         card_path = repo_root / ".agents" / "tasks" / f"{node_id}.md"
         if not dry_run and (force or not card_path.exists()):
             card_path.parent.mkdir(parents=True, exist_ok=True)
-            card_path.write_text(render_task_card({**task, "slot_marker": slot_marker_val}, downstream), encoding="utf-8")
+            card_path.write_text(
+                render_task_card({**task, "slot_marker": slot_marker_val}, downstream, wave_idx, order_idx),
+                encoding="utf-8",
+            )
+
+        base_prio = int(task.get("priority", task.get("risk_score", 50)))
+        effective_priority = max(1, (1000 - wave_idx * 100) + len(downstream) * 10 + (base_prio // 10))
 
         manifest_tasks.append({
             "task_id": node_id,
+            "wave": wave_idx,
+            "order_index": order_idx,
             "tier": task.get("tier", "L5"),
             "parent_task_id": task.get("parent_node_id"),
             "title": task.get("title", node_id),
@@ -214,9 +284,10 @@ def materialize(blueprint: dict[str, Any], repo_root: Path, dry_run: bool = Fals
             "slot_marker": slot_marker_val,
             "slot_begin": begin_m if write_mode == "shared_slot" else None,
             "slot_end": end_m if write_mode == "shared_slot" else None,
+            "blocked_by": list(task.get("depends_on", [])),
             "depends_on": list(task.get("depends_on", [])),
-            "used_by": downstream,
-            "priority": int(task.get("priority", task.get("risk_score", 50))),
+            "unblocks": downstream,
+            "priority": effective_priority,
             "required_reviewers": int(task.get("required_reviewers", 1)),
         })
 
@@ -245,12 +316,14 @@ def materialize(blueprint: dict[str, Any], repo_root: Path, dry_run: bool = Fals
             barrel_files.append(str(bfile.relative_to(repo_root)))
 
     manifest = {
-        "schema_version": "2.2.0",
+        "schema_version": "2.2.1",
         "write_isolation": "hybrid_c",
+        "scheduling_policy": "unblocked_wave0_first_fanout_desc",
         "project": blueprint.get("project", "unknown"),
         "tasks": manifest_tasks,
         "summary": {
             "total_tasks": len(manifest_tasks),
+            "waves": max(wave_map.values(), default=0) + 1,
             "created_files": created_files,
             "skipped_files": skipped_files,
             "barrel_files": barrel_files,
