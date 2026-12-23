@@ -1,0 +1,23 @@
+# Canonical Task Contract & Multi-Sign-Off Schema (Hybrid C GPU-Grid)
+schema_version: "2.1.1"
+task_id: "slot-1.2.3.1.1"
+tier: "L5"
+parent_task_id: "unit-1.2.3.1"
+title: "verify_webhook_hmac"
+language: "rust"
+construct_kind: "fn"
+dmn_rule: "DMN-C04"
+write_mode: "dedicated_file" # dedicated_file | shared_slot
+file_path: "crates/paymob-webhook/src/slots/slot_1_2_3_1_1.rs"
+slot_marker: null # required when write_mode == shared_slot
+depends_on:
+  - "pat-hmac-01"
+required_reviewers: 2 # supports 1..N independent council reviewers
+status: "READY"
+epoch: 1
+fencing_token: 0
+sign_offs:
+  implementer: null
+  reviewers: []   # list of {agent_id, council_seat, epoch, verdict, findings_count, timestamp, signature_hash, notes}
+  patchers: []    # list of {agent_id, epoch, remediation_mode, addressed_findings, head_sha, timestamp, signature_hash, notes}
+  human_portal: null
