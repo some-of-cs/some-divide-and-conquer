@@ -1,5 +1,4 @@
-# Canonical Task Contract & Multi-Sign-Off Schema (Hybrid C GPU-Grid)
-schema_version: "2.1.1"
+schema_version: "2.2.0"
 task_id: "slot-1.2.3.1.1"
 tier: "L5"
 parent_task_id: "unit-1.2.3.1"
@@ -7,17 +6,42 @@ title: "verify_webhook_hmac"
 language: "rust"
 construct_kind: "fn"
 dmn_rule: "DMN-C04"
-write_mode: "dedicated_file" # dedicated_file | shared_slot
+write_mode: "dedicated_file"
 file_path: "crates/paymob-webhook/src/slots/slot_1_2_3_1_1.rs"
-slot_marker: null # required when write_mode == shared_slot
-depends_on:
-  - "pat-hmac-01"
-required_reviewers: 2 # supports 1..N independent council reviewers
+slot_marker: null
+context_mind_map:
+  uses_from:
+    - task_id: "pat-hmac-01"
+      symbol: "some_crypto_core::hmac::constant_time_eq"
+      reason: "Constant-time SHA-512 digest comparison"
+  used_by:
+    - task_id: "unit-1.2.3.1"
+      reason: "Called by authenticate_webhook() after payload canonicalization"
+validation_layers:
+  l1_input_schema: "Reject non-hex or odd-length signature strings before hashing"
+  l2_domain_invariants: "Verify against canonical 20-field Paymob HMAC string"
+  l3_security_boundaries: "Constant-time comparison via PAT-HMAC-01 (no == short-circuit)"
+  l4_performance_concurrency: "Sync realtime <2ms, zero shared mutable state"
+  l5_contract_downstream: "Return WebhookAuthError::{MalformedHex,InvalidKeyLength,SignatureMismatch}"
+critical_scenarios:
+  - id: "SC-01"
+    category: "happy"
+    given: "Valid Paymob secret + canonical payload + matching SHA-512 hex"
+    when: "verify_webhook_hmac() is called"
+    expected_then: "Returns Ok(())"
+    golden_vector: "paymob_hmac_valid_01"
+  - id: "SC-02"
+    category: "security"
+    given: "Signature differing in last byte only"
+    when: "verify_webhook_hmac() is called"
+    expected_then: "Returns Err(SignatureMismatch) in constant time"
+    golden_vector: "paymob_hmac_forged_01"
+required_reviewers: 2
 status: "READY"
 epoch: 1
 fencing_token: 0
 sign_offs:
   implementer: null
-  reviewers: []   # list of {agent_id, council_seat, epoch, verdict, findings_count, timestamp, signature_hash, notes}
-  patchers: []    # list of {agent_id, epoch, remediation_mode, addressed_findings, head_sha, timestamp, signature_hash, notes}
+  reviewers: []
+  patchers: []
   human_portal: null

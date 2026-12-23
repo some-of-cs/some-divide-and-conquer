@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Zero-AI Hybrid C Blueprint Materializer (GPU Pre-Allocation Grid)."""
+"""Zero-AI Hybrid C Blueprint Materializer (GPU Pre-Allocation Grid).
+
+Pre-allocates all folders, dedicated files, barrel re-exports, shared-slot
+sentinel files, and per-task Context Mind Map + Validation Layers + Multi-Sign-Off
+cards before any subagent launches.
+"""
 
 from __future__ import annotations
 
@@ -69,39 +74,85 @@ def write_barrel(barrel_dir: Path, language: str, module_names: list[str], dry_r
     return target
 
 
-def render_task_card(task: dict[str, Any]) -> str:
-    deps = ", ".join(f"`{d}`" for d in task.get("depends_on", [])) or "_none_"
+def render_task_card(task: dict[str, Any], used_by: list[str]) -> str:
+    nid = task["node_id"]
+    cur_id = sanitize_ident(nid)
+    upstream = list(task.get("depends_on", []))
     pats = ", ".join(f"`{p}`" for p in task.get("shared_patterns", [])) or "_none_"
     marker = task.get("slot_marker") or "N/A (dedicated_file)"
     req_rev = int(task.get("required_reviewers", 1))
+
+    mm_lines = ["flowchart LR", f'  {cur_id}["{nid} ({task.get("tier", "L5")})"]']
+    for dep in upstream:
+        did = sanitize_ident(dep)
+        mm_lines.append(f'  {did}["Upstream: {dep}"] --> {cur_id}')
+    for nxt in used_by:
+        xid = sanitize_ident(nxt)
+        mm_lines.append(f'  {cur_id} --> {xid}["Downstream: {nxt}"]')
+    if not upstream and not used_by:
+        mm_lines.append(f'  {cur_id} --> standalone["Standalone Leaf"]')
+    mind_map_block = "\n".join(mm_lines)
+
+    val = task.get("validation_layers") or {}
+    val_rows = [
+        ("L1 · Input & Schema", val.get("l1_input_schema", "Validate all parameter types, lengths, and encoding bounds.")),
+        ("L2 · Domain Invariants", val.get("l2_domain_invariants", "Enforce contract state transitions and idempotency.")),
+        ("L3 · Security & Boundaries", val.get("l3_security_boundaries", "Enforce auth, constant-time checks, and untrusted input sanitization.")),
+        ("L4 · Performance & Concurrency", val.get("l4_performance_concurrency", "Respect <50ms budget and zero shared mutable state.")),
+        ("L5 · Contract & Downstream Fit", val.get("l5_contract_downstream", f"Preserve exact types required by: {', '.join(used_by) or 'parent unit'}.")),
+    ]
+    val_md = "\n".join(f"| **{k}** | {v} |" for k, v in val_rows)
+
+    scenarios = task.get("critical_scenarios") or [
+        {"id": "SC-01", "category": "happy", "given": "Valid canonical input", "when": f"Invoke `{nid}`", "expected_then": "Returns expected Ok result", "golden_vector": "vec_happy_01"},
+        {"id": "SC-02", "category": "edge", "given": "Boundary / empty / max-size input", "when": f"Invoke `{nid}`", "expected_then": "Handled cleanly without panic", "golden_vector": "vec_edge_01"},
+        {"id": "SC-03", "category": "negative", "given": "Malformed or out-of-range input", "when": f"Invoke `{nid}`", "expected_then": "Returns typed error variant", "golden_vector": "vec_neg_01"},
+        {"id": "SC-04", "category": "security", "given": "Untrusted / forged input", "when": f"Invoke `{nid}`", "expected_then": "Rejected safely without leaking secrets", "golden_vector": "vec_sec_01"},
+    ]
+    sc_md = "\n".join(
+        f"| `{s.get('id', 'SC')}` | `{s.get('category', 'edge')}` | {s.get('given', '')} | {s.get('when', '')} | {s.get('expected_then', '')} | `{s.get('golden_vector', '—')}` |"
+        for s in scenarios
+    )
+
     rev_rows = "\n".join(
-        f"| {idx} | `#e1` | _pending_ | `reviewer-{idx}` | — | — | — | — | — |"
+        f"| {idx} | `#e1` | _pending_ | — | `reviewer-{idx}` | — | — | — | — |"
         for idx in range(1, req_rev + 1)
     )
+    up_str = ", ".join(f"`{d}`" for d in upstream) or "_none_"
+    down_str = ", ".join(f"`{u}`" for u in used_by) or "_none_"
+
     return (
-        f"# Task Specification & Multi-Sign-Off Ledger: `{task['node_id']}`\n\n"
+        f"# Task Specification, Context Mind Map & Multi-Sign-Off Ledger: `{nid}`\n\n"
         f"| Field | Value |\n| :--- | :--- |\n"
-        f"| **Task ID** | `{task['node_id']}` |\n"
+        f"| **Task ID** | `{nid}` |\n"
         f"| **Tier / Parent** | `{task.get('tier', 'L5')}` -> `{task.get('parent_node_id') or 'root'}` |\n"
-        f"| **Title** | {task.get('title', task['node_id'])} |\n"
+        f"| **Title** | {task.get('title', nid)} |\n"
         f"| **Write Mode (Hybrid C)** | `{task.get('write_mode', 'dedicated_file')}` |\n"
         f"| **Pre-Allocated File** | `{task['file_path']}` |\n"
         f"| **Slot Marker** | `{marker}` |\n"
-        f"| **Dependencies** | {deps} |\n"
         f"| **Shared Patterns** | {pats} |\n"
         f"| **Required Independent Reviewers** | `{req_rev}` |\n\n"
-        f"## Implementer Sign-Off\n"
-        f"| Epoch | Implementer Agent ID | Fencing Token | Head SHA | Gates Green | Timestamp (UTC) | Signature Hash | Notes |\n"
-        f"| :---: | :--- | :---: | :---: | :---: | :--- | :--- | :--- |\n"
+        f"## 1. Task Context Mind Map (Upstream -> Current -> Downstream)\n\n"
+        f"```mermaid\n{mind_map_block}\n```\n\n"
+        f"- **Uses From (Upstream Tasks):** {up_str}\n"
+        f"- **Used By (Downstream Tasks):** {down_str}\n\n"
+        f"## 2. Validation Layers & Critical Scenarios\n\n"
+        f"| Validation Layer | Required Enforcement |\n| :--- | :--- |\n{val_md}\n\n"
+        f"| Scenario ID | Category | Given | When | Expected Then | Golden Vector |\n"
+        f"| :--- | :--- | :--- | :--- | :--- | :--- |\n{sc_md}\n\n"
+        f"## 3. Multi-Role Sign-Off Ledger (Anti-Sybil One-Time Agent Signup)\n\n"
+        f"### Implementer Sign-Off\n"
+        f"| Epoch | Agent ID | Model / Effort | Fencing Token | Head SHA | Timestamp (UTC) | Signature Hash | Notes |\n"
+        f"| :---: | :--- | :--- | :---: | :---: | :--- | :--- | :--- |\n"
         f"| `#e1` | _pending_ | — | — | — | — | — | — |\n\n"
-        f"## Independent Reviewer Sign-Offs (1..N)\n"
-        f"| # | Epoch | Reviewer Agent ID | Council Seat | Verdict | Findings | Timestamp (UTC) | Signature Hash | Notes |\n"
-        f"| :-: | :---: | :--- | :--- | :---: | :---: | :--- | :--- | :--- |\n"
-        f"{rev_rows}\n\n"
-        f"## Patcher / Batcher Sign-Offs (0..M)\n"
-        f"| # | Epoch | Patcher Agent ID | Remediation Mode | Addressed Findings | Head SHA | Timestamp (UTC) | Signature Hash | Notes |\n"
+        f"### Independent Reviewer Sign-Offs (1..N)\n"
+        f"| # | Epoch | Agent ID | Model / Effort | Council Seat | Verdict | Timestamp (UTC) | Signature Hash | Notes |\n"
         f"| :-: | :---: | :--- | :--- | :--- | :---: | :--- | :--- | :--- |\n"
-        f"| — | — | _none yet_ | — | — | — | — | — | — |\n"
+        f"{rev_rows}\n\n"
+        f"### Patcher / Batcher Sign-Offs (0..M)\n"
+        f"| # | Epoch | Agent ID | Model / Effort | Remediation Mode | Addressed Findings | Head SHA | Timestamp (UTC) | Signature Hash | Notes |\n"
+        f"| :-: | :---: | :--- | :--- | :--- | :--- | :---: | :--- | :--- | :--- |\n"
+        f"| — | — | _none yet_ | — | — | — | — | — | — | — |\n"
     )
 
 
@@ -112,6 +163,11 @@ def materialize(blueprint: dict[str, Any], repo_root: Path, dry_run: bool = Fals
     barrels: dict[tuple[Path, str], list[str]] = {}
     shared_slots: dict[Path, list[dict[str, Any]]] = {}
     manifest_tasks: list[dict[str, Any]] = []
+
+    used_by_map: dict[str, list[str]] = {t["node_id"]: [] for t in tasks}
+    for t in tasks:
+        for dep in t.get("depends_on", []):
+            used_by_map.setdefault(dep, []).append(t["node_id"])
 
     for rel_dir in blueprint.get("directories", []):
         if not dry_run:
@@ -141,10 +197,11 @@ def materialize(blueprint: dict[str, Any], repo_root: Path, dry_run: bool = Fals
         else:
             raise ValueError(f"Unsupported write_mode '{write_mode}' for {node_id}")
 
+        downstream = sorted(set(used_by_map.get(node_id, [])))
         card_path = repo_root / ".agents" / "tasks" / f"{node_id}.md"
         if not dry_run and (force or not card_path.exists()):
             card_path.parent.mkdir(parents=True, exist_ok=True)
-            card_path.write_text(render_task_card({**task, "slot_marker": slot_marker_val}), encoding="utf-8")
+            card_path.write_text(render_task_card({**task, "slot_marker": slot_marker_val}, downstream), encoding="utf-8")
 
         manifest_tasks.append({
             "task_id": node_id,
@@ -158,6 +215,7 @@ def materialize(blueprint: dict[str, Any], repo_root: Path, dry_run: bool = Fals
             "slot_begin": begin_m if write_mode == "shared_slot" else None,
             "slot_end": end_m if write_mode == "shared_slot" else None,
             "depends_on": list(task.get("depends_on", [])),
+            "used_by": downstream,
             "priority": int(task.get("priority", task.get("risk_score", 50))),
             "required_reviewers": int(task.get("required_reviewers", 1)),
         })
@@ -187,7 +245,7 @@ def materialize(blueprint: dict[str, Any], repo_root: Path, dry_run: bool = Fals
             barrel_files.append(str(bfile.relative_to(repo_root)))
 
     manifest = {
-        "schema_version": "2.1.1",
+        "schema_version": "2.2.0",
         "write_isolation": "hybrid_c",
         "project": blueprint.get("project", "unknown"),
         "tasks": manifest_tasks,

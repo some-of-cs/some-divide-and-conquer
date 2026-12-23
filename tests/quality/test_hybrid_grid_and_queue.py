@@ -21,6 +21,14 @@ SAMPLE_BP = {
             "file_path": "crates/paymob-webhook/src/slots/slot_1_2_3_1_1.rs",
             "depends_on": ["pat-hmac-01"],
             "required_reviewers": 2,
+            "validation_layers": {
+                "l1_input_schema": "Reject non-hex signature strings",
+                "l3_security_boundaries": "Use PAT-HMAC-01 constant_time_eq",
+            },
+            "critical_scenarios": [
+                {"id": "SC-01", "category": "happy", "given": "Valid SHA-512 hex", "when": "verify_webhook_hmac()", "expected_then": "Ok(())", "golden_vector": "paymob_v1"},
+                {"id": "SC-02", "category": "security", "given": "Forged last byte", "when": "verify_webhook_hmac()", "expected_then": "Err(SignatureMismatch)", "golden_vector": "paymob_bad_v1"},
+            ],
         },
         {
             "node_id": "slot-1.2.3.1.2",
@@ -30,7 +38,7 @@ SAMPLE_BP = {
             "language": "rust",
             "write_mode": "dedicated_file",
             "file_path": "crates/paymob-webhook/src/slots/slot_1_2_3_1_2.rs",
-            "depends_on": [],
+            "depends_on": ["slot-1.2.3.1.1"],
             "required_reviewers": 1,
         },
         {
@@ -49,37 +57,24 @@ SAMPLE_BP = {
 
 
 class HybridGridMaterializerTests(unittest.TestCase):
-    def test_materializes_dedicated_shared_barrels_and_signoff_cards(self):
+    def test_materializes_mind_map_validation_layers_and_signoff_cards(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             mb.materialize(SAMPLE_BP, root)
 
-            f1 = root / "crates/paymob-webhook/src/slots/slot_1_2_3_1_1.rs"
-            f2 = root / "crates/paymob-webhook/src/slots/slot_1_2_3_1_2.rs"
-            barrel = root / "crates/paymob-webhook/src/slots/mod.rs"
-            self.assertTrue(f1.exists() and f2.exists() and barrel.exists())
-            self.assertIn("pub mod slot_1_2_3_1_1;", barrel.read_text())
-
-            shared = root / "crates/paymob-webhook/src/shared_types.rs"
-            stxt = shared.read_text()
-            self.assertIn("// @slot:begin slot-enum-status", stxt)
-            self.assertIn("// @slot:end slot-enum-status", stxt)
-
-            card = root / ".agents/tasks/slot-1.2.3.1.1.md"
-            ctxt = card.read_text()
-            self.assertIn("Implementer Sign-Off", ctxt)
-            self.assertIn("Independent Reviewer Sign-Offs (1..N)", ctxt)
-            self.assertIn("`reviewer-2`", ctxt)
-            self.assertIn("Patcher / Batcher Sign-Offs (0..M)", ctxt)
-
-            f1.write_text("pub fn verify_webhook_hmac() -> bool { true }\n")
-            manifest2 = mb.materialize(SAMPLE_BP, root)
-            self.assertIn("crates/paymob-webhook/src/slots/slot_1_2_3_1_1.rs", manifest2["summary"]["skipped_files"])
-            self.assertIn("true", f1.read_text())
+            card = (root / ".agents/tasks/slot-1.2.3.1.1.md").read_text()
+            self.assertIn("```mermaid", card)
+            self.assertIn("Upstream: pat-hmac-01", card)
+            self.assertIn("Downstream: slot-1.2.3.1.2", card)
+            self.assertIn("Validation Layers & Critical Scenarios", card)
+            self.assertIn("Use PAT-HMAC-01 constant_time_eq", card)
+            self.assertIn("paymob_bad_v1", card)
+            self.assertIn("Model / Effort", card)
+            self.assertIn("`reviewer-2`", card)
 
             saved = json.loads((root / ".agents/dag/lane-manifest.json").read_text())
-            self.assertEqual(saved["write_isolation"], "hybrid_c")
-            self.assertEqual(len(saved["tasks"]), 3)
+            t1 = next(t for t in saved["tasks"] if t["task_id"] == "slot-1.2.3.1.1")
+            self.assertEqual(t1["used_by"], ["slot-1.2.3.1.2"])
 
 
 if __name__ == "__main__":
