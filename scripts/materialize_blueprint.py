@@ -1,18 +1,14 @@
 #!/usr/bin/env python3
-"""Zero-AI Hybrid C Blueprint Materializer (GPU Pre-Allocation Grid, v2.2.3).
+"""Zero-AI Hybrid C Blueprint Materializer (GPU Pre-Allocation Grid, v2.2.4).
 
 Pre-allocates all folders, dedicated files, barrel re-exports, shared-slot
 sentinel files, and per-task Context Mind Map (with explicit BLOCKED BY edges)
 + 5-Layer Validation + Multi-Sign-Off cards in topological unblocked-first order.
 
 Supports BOTH L5 implementation tasks AND first-class tier review tasks across
-all 6 hierarchy levels (with higher tiers split into parallel domain review slices):
-  - L5: implement (function / construct)
-  - L4: review_unit
-  - L3: review_story (sliced in parallel)
-  - L2: review_module (sliced in parallel)
-  - L1: review_slice (sliced in parallel)
-  - L0: review_project (sliced in parallel)
+all 6 hierarchy levels (with higher tiers split into parallel domain review slices),
+and encodes the strict upward Git branch promotion chain:
+  L5 fn -> L4 unit -> L3 story -> L2 module -> L1 slice -> (L0 project + Human Review) -> main
 """
 
 from __future__ import annotations
@@ -58,6 +54,34 @@ def slot_markers(language: str, node_id: str) -> tuple[str, str]:
 def is_review_task(task: dict[str, Any]) -> bool:
     ttype = str(task.get("task_type", "implement")).lower()
     return ttype in REVIEW_TASK_TYPES or task.get("write_mode") == "review_only"
+
+
+def resolve_branch_promotion(task: dict[str, Any], default_branch: str = "main") -> tuple[str, str, bool]:
+    """Return (source_branch, target_branch, requires_human_signoff) enforcing strict upward merges:
+    L5 fn -> L4 unit -> L3 story -> L2 module -> L1 slice -> (L0 project + Human Review) -> main."""
+    tier = str(task.get("tier", "L5")).upper()
+    nid = sanitize_ident(task["node_id"]).replace("_", "-")
+    sl = sanitize_ident(str(task.get("slice_id") or "slice-1")).replace("_", "-")
+    md = sanitize_ident(str(task.get("module_id") or "mod-1")).replace("_", "-")
+    st = sanitize_ident(str(task.get("story_id") or "us-1")).replace("_", "-")
+    un = sanitize_ident(str(task.get("unit_id") or "u1")).replace("_", "-")
+
+    slice_br = f"feat/{sl}"
+    mod_br = f"feat/{sl}/{md}"
+    story_br = f"feat/{sl}/{md}/{st}"
+    unit_br = f"feat/{sl}/{md}/{st}/{un}"
+
+    if tier == "L5":
+        return f"{unit_br}/{nid}", unit_br, False
+    if tier == "L4":
+        return unit_br, story_br, False
+    if tier == "L3":
+        return story_br, mod_br, False
+    if tier == "L2":
+        return mod_br, slice_br, False
+    if tier in ("L1", "L0"):
+        return slice_br, default_branch, True
+    return f"feat/{nid}", default_branch, True
 
 
 def make_typed_hole(task: dict[str, Any]) -> str:
@@ -151,14 +175,20 @@ def auto_wire_tier_reviews(
         deps: list[str],
         req_rev: int,
         review_slice: str | None = None,
+        scope_meta: dict[str, str | None] | None = None,
     ) -> str:
         if node_id not in existing_ids and deps:
             existing_ids.add(node_id)
+            meta = scope_meta or {}
             augmented.append({
                 "node_id": node_id,
                 "tier": tier,
                 "task_type": task_type,
                 "review_slice": review_slice,
+                "unit_id": meta.get("unit_id"),
+                "story_id": meta.get("story_id"),
+                "module_id": meta.get("module_id"),
+                "slice_id": meta.get("slice_id"),
                 "write_mode": "review_only",
                 "title": title,
                 "file_path": f"docs/reviews/{node_id}.md",
@@ -174,42 +204,46 @@ def auto_wire_tier_reviews(
         base_title: str,
         deps: list[str],
         req_rev: int,
+        scope_meta: dict[str, str | None] | None = None,
     ) -> list[str]:
         created_ids: list[str] = []
         for sl in slices:
             slug = sanitize_ident(sl["slug"]).replace("_", "-")
             label = sl.get("label", sl["slug"])
             rid = f"{base_id}--{slug}"
-            _add_review(rid, tier, task_type, f"{base_title} [{label}]", deps, req_rev, review_slice=slug)
+            _add_review(rid, tier, task_type, f"{base_title} [{label}]", deps, req_rev, review_slice=slug, scope_meta=scope_meta)
             created_ids.append(rid)
         return created_ids
 
     for uid, fn_ids in sorted(by_unit.items()):
         rid = f"review-unit-{uid}"
-        _add_review(rid, "L4", "review_unit", f"Unit Review: {uid}", fn_ids, 1)
         sid = unit_to_story.get(uid)
+        mid = story_to_module.get(sid or "")
+        slid = module_to_slice.get(mid or "")
+        _add_review(rid, "L4", "review_unit", f"Unit Review: {uid}", fn_ids, 1, scope_meta={"unit_id": uid, "story_id": sid, "module_id": mid, "slice_id": slid})
         if sid:
             by_story.setdefault(sid, []).append(rid)
 
     story_review_ids: list[str] = []
     for sid, child_ids in sorted(by_story.items()):
-        rids = _add_sliced_reviews(f"review-story-{sid}", "L3", "review_story", f"User Story Review: {sid}", child_ids, 1)
-        story_review_ids.extend(rids)
         mid = story_to_module.get(sid)
+        slid = module_to_slice.get(mid or "")
+        rids = _add_sliced_reviews(f"review-story-{sid}", "L3", "review_story", f"User Story Review: {sid}", child_ids, 1, scope_meta={"story_id": sid, "module_id": mid, "slice_id": slid})
+        story_review_ids.extend(rids)
         if mid:
             by_module.setdefault(mid, []).extend(rids)
 
     module_review_ids: list[str] = []
     for mid, child_ids in sorted(by_module.items()):
-        rids = _add_sliced_reviews(f"review-module-{mid}", "L2", "review_module", f"Module Review: {mid}", child_ids, 1)
-        module_review_ids.extend(rids)
         slid = module_to_slice.get(mid)
+        rids = _add_sliced_reviews(f"review-module-{mid}", "L2", "review_module", f"Module Review: {mid}", child_ids, 1, scope_meta={"module_id": mid, "slice_id": slid})
+        module_review_ids.extend(rids)
         if slid:
             by_slice.setdefault(slid, []).extend(rids)
 
     slice_review_ids: list[str] = []
     for slid, child_ids in sorted(by_slice.items()):
-        rids = _add_sliced_reviews(f"review-slice-{slid}", "L1", "review_slice", f"Slice Review: {slid}", child_ids, 1)
+        rids = _add_sliced_reviews(f"review-slice-{slid}", "L1", "review_slice", f"Slice Review: {slid}", child_ids, 1, scope_meta={"slice_id": slid})
         slice_review_ids.extend(rids)
 
     top_deps = slice_review_ids or module_review_ids or story_review_ids
@@ -284,6 +318,9 @@ def render_task_card(task: dict[str, Any], used_by: list[str], wave_idx: int, or
     pats = ", ".join(f"`{p}`" for p in task.get("shared_patterns", [])) or "_none_"
     marker = task.get("slot_marker") or ("N/A (review_only)" if is_review_task(task) else "N/A (dedicated_file)")
     req_rev = int(task.get("required_reviewers", 1))
+    src_br = task.get("source_branch", "—")
+    dst_br = task.get("target_branch", "—")
+    human_gate = "YES (Human Review Portal required before merge)" if task.get("requires_human_signoff") else "No (auto-promotes after AI Council approval)"
 
     if blockers:
         readiness_banner = (
@@ -344,7 +381,8 @@ def render_task_card(task: dict[str, Any], used_by: list[str], wave_idx: int, or
         f"| **Task ID** | `{nid}` |\n"
         f"| **Task Type / Review Slice** | `{task_type}` · `{review_slice}` |\n"
         f"| **Execution Wave / Order** | `Wave {wave_idx}` · Queue Rank `#{order_idx + 1}` |\n"
-        f"| **Tier / Parent** | `{task.get('tier', 'L5')}` -> `{task.get('parent_node_id') or 'root'}` |\n"
+        f"| **Tier / Branch Promotion** | `{task.get('tier', 'L5')}` · `{src_br}` -> `{dst_br}` |\n"
+        f"| **Human Sign-Off Gate** | {human_gate} |\n"
         f"| **Title** | {task.get('title', nid)} |\n"
         f"| **Write Mode (Hybrid C)** | `{task.get('write_mode', 'review_only' if is_review_task(task) else 'dedicated_file')}` |\n"
         f"| **Target Path / Scope** | `{file_path_str}` |\n"
@@ -402,6 +440,8 @@ def materialize(
         if not dry_run:
             (repo_root / rel_dir).mkdir(parents=True, exist_ok=True)
 
+    default_branch = str(blueprint.get("default_branch", "main"))
+
     for order_idx, task in enumerate(ordered_tasks):
         node_id = task["node_id"]
         wave_idx = wave_map[node_id]
@@ -412,6 +452,7 @@ def materialize(
         file_path = repo_root / rel_file_path
         lang = task.get("language", "rust")
         begin_m, end_m = slot_markers(lang, node_id)
+        src_branch, dst_branch, needs_human = resolve_branch_promotion(task, default_branch=default_branch)
 
         if write_mode == "review_only":
             slot_marker_val = None
@@ -437,7 +478,19 @@ def materialize(
         if not dry_run and (force or not card_path.exists()):
             card_path.parent.mkdir(parents=True, exist_ok=True)
             card_path.write_text(
-                render_task_card({**task, "slot_marker": slot_marker_val, "write_mode": write_mode}, downstream, wave_idx, order_idx),
+                render_task_card(
+                    {
+                        **task,
+                        "slot_marker": slot_marker_val,
+                        "write_mode": write_mode,
+                        "source_branch": src_branch,
+                        "target_branch": dst_branch,
+                        "requires_human_signoff": needs_human,
+                    },
+                    downstream,
+                    wave_idx,
+                    order_idx,
+                ),
                 encoding="utf-8",
             )
 
@@ -448,6 +501,9 @@ def materialize(
             "task_id": node_id,
             "task_type": task_type,
             "review_slice": task.get("review_slice"),
+            "source_branch": src_branch,
+            "target_branch": dst_branch,
+            "requires_human_signoff": needs_human,
             "wave": wave_idx,
             "order_index": order_idx,
             "tier": task.get("tier", "L5"),
@@ -491,9 +547,10 @@ def materialize(
             barrel_files.append(str(bfile.relative_to(repo_root)))
 
     manifest = {
-        "schema_version": "2.2.3",
+        "schema_version": "2.2.4",
         "write_isolation": "hybrid_c",
         "scheduling_policy": "unblocked_wave0_first_fanout_desc_with_sliced_tier_reviews",
+        "branch_promotion_chain": "L5_fn -> L4_unit -> L3_story -> L2_module -> L1_slice -> (L0_project + human_review) -> main",
         "project": blueprint.get("project", "unknown"),
         "tasks": manifest_tasks,
         "summary": {
@@ -514,7 +571,7 @@ def materialize(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Zero-AI Hybrid C Blueprint Materializer (v2.2.3)")
+    parser = argparse.ArgumentParser(description="Zero-AI Hybrid C Blueprint Materializer (v2.2.4)")
     parser.add_argument("--blueprint", required=True)
     parser.add_argument("--repo-root", default=".")
     parser.add_argument("--dry-run", action="store_true")
