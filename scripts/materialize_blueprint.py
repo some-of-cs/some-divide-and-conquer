@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Zero-AI Hybrid C Blueprint Materializer (GPU Pre-Allocation Grid, v2.2.4).
+"""Zero-AI Hybrid C Blueprint Materializer (GPU Pre-Allocation Grid, v2.2.5).
 
 Pre-allocates all folders, dedicated files, barrel re-exports, shared-slot
 sentinel files, and per-task Context Mind Map (with explicit BLOCKED BY edges)
 + 5-Layer Validation + Multi-Sign-Off cards in topological unblocked-first order.
 
 Supports BOTH L5 implementation tasks AND first-class tier review tasks across
-all 6 hierarchy levels (with higher tiers split into parallel domain review slices),
-and encodes the strict upward Git branch promotion chain:
+all 6 hierarchy levels (with higher tiers split into parallel project-specific
+review_slices defined up front during /dac:decompose), and encodes the strict
+upward Git branch promotion chain:
   L5 fn -> L4 unit -> L3 story -> L2 module -> L1 slice -> (L0 project + Human Review) -> main
 """
 
@@ -33,12 +34,7 @@ REVIEW_TASK_TYPES = {
     "review_project",
 }
 
-DEFAULT_HIGHER_TIER_REVIEW_SLICES = [
-    {"slug": "design-architecture", "label": "Design, Contracts & Folder Architecture"},
-    {"slug": "core-implementation", "label": "Core Domain / Compute / GPU Code"},
-    {"slug": "linking-integration", "label": "Cross-Module Linking & Integration"},
-    {"slug": "security-validation", "label": "Security, Complexity & 5-Layer Validation"},
-]
+# Higher-tier review_slices MUST be defined up front during /dac:decompose (spec-decomposition) per project.
 
 
 def sanitize_ident(node_id: str) -> str:
@@ -134,7 +130,15 @@ def auto_wire_tier_reviews(
     review_slices: list[dict[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Synthesize L4 Unit -> L3 Story -> L2 Module -> L1 Slice -> L0 Project review tasks
-    from hierarchy metadata on L5 tasks, splitting higher tiers into parallel domain slices."""
+    from hierarchy metadata on L5 tasks, splitting higher tiers into parallel project-specific
+    review_slices defined during /dac:decompose."""
+    if not review_slices:
+        raise ValueError(
+            "review_slices must be defined up front during /dac:decompose (spec-decomposition) "
+            "based on this specific project's domains and included in blueprint-tasks.json."
+        )
+    slices = review_slices
+
     existing_ids = {t["node_id"] for t in tasks}
     augmented = list(tasks)
 
@@ -164,8 +168,6 @@ def auto_wire_tier_reviews(
             story_to_module[sid] = mid
         if mid and slid:
             module_to_slice[mid] = slid
-
-    slices = review_slices or DEFAULT_HIGHER_TIER_REVIEW_SLICES
 
     def _add_review(
         node_id: str,
@@ -547,9 +549,9 @@ def materialize(
             barrel_files.append(str(bfile.relative_to(repo_root)))
 
     manifest = {
-        "schema_version": "2.2.4",
+        "schema_version": "2.2.5",
         "write_isolation": "hybrid_c",
-        "scheduling_policy": "unblocked_wave0_first_fanout_desc_with_sliced_tier_reviews",
+        "scheduling_policy": "unblocked_wave0_first_fanout_desc_with_spec_defined_review_slices",
         "branch_promotion_chain": "L5_fn -> L4_unit -> L3_story -> L2_module -> L1_slice -> (L0_project + human_review) -> main",
         "project": blueprint.get("project", "unknown"),
         "tasks": manifest_tasks,
@@ -571,7 +573,7 @@ def materialize(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Zero-AI Hybrid C Blueprint Materializer (v2.2.4)")
+    parser = argparse.ArgumentParser(description="Zero-AI Hybrid C Blueprint Materializer (v2.2.5)")
     parser.add_argument("--blueprint", required=True)
     parser.add_argument("--repo-root", default=".")
     parser.add_argument("--dry-run", action="store_true")

@@ -64,26 +64,41 @@ class TestMultiTierSlicedReviewTasks(unittest.TestCase):
             self.assertIn("BLOCKED (Wave 4)", gpu_card)
             self.assertIn("BLOCKED BY (must finish first)", gpu_card)
 
-            # Strict fractal merge chain: L5 -> L4 unit -> L3 story -> L2 module -> L1 slice -> main (human gated)
             self.assertEqual(by_id["fn-kernel-alloc"]["target_branch"], "feat/slice-1/mod-gpu/us-1/u1")
             self.assertFalse(by_id["fn-kernel-alloc"]["requires_human_signoff"])
-
             self.assertEqual(by_id["review-unit-u1"]["source_branch"], "feat/slice-1/mod-gpu/us-1/u1")
             self.assertEqual(by_id["review-unit-u1"]["target_branch"], "feat/slice-1/mod-gpu/us-1")
-
             self.assertEqual(by_id["review-story-us-1--design"]["source_branch"], "feat/slice-1/mod-gpu/us-1")
             self.assertEqual(by_id["review-story-us-1--design"]["target_branch"], "feat/slice-1/mod-gpu")
-
             self.assertEqual(by_id["review-module-mod-gpu--gpu-programming"]["source_branch"], "feat/slice-1/mod-gpu")
             self.assertEqual(by_id["review-module-mod-gpu--gpu-programming"]["target_branch"], "feat/slice-1")
             self.assertFalse(by_id["review-module-mod-gpu--gpu-programming"]["requires_human_signoff"])
-
             self.assertEqual(by_id["review-slice-slice-1--design"]["source_branch"], "feat/slice-1")
             self.assertEqual(by_id["review-slice-slice-1--design"]["target_branch"], "main")
             self.assertTrue(by_id["review-slice-slice-1--design"]["requires_human_signoff"])
-
             self.assertEqual(by_id["review-project-gpu_engine--linking-folder-arch"]["target_branch"], "main")
             self.assertTrue(by_id["review-project-gpu_engine--linking-folder-arch"]["requires_human_signoff"])
+
+    def test_requires_spec_defined_review_slices_from_decomposition(self):
+        blueprint = {
+            "project": "payment-sdk",
+            "auto_tier_reviews": True,
+            "tasks": [
+                {
+                    "node_id": "fn-sign-webhook",
+                    "tier": "L5",
+                    "unit_id": "u1",
+                    "story_id": "us-1",
+                    "module_id": "mod-webhooks",
+                    "slice_id": "slice-1",
+                    "file_path": "src/webhooks/sign.rs",
+                    "language": "rust",
+                }
+            ],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(ValueError):
+                mb.materialize(blueprint, Path(td))
 
 
 if __name__ == "__main__":
