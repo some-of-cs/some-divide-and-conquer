@@ -1,9 +1,18 @@
 #!/usr/bin/env python3
-"""Zero-AI Hybrid C Blueprint Materializer (GPU Pre-Allocation Grid).
+"""Zero-AI Hybrid C Blueprint Materializer (GPU Pre-Allocation Grid, v2.2.3).
 
 Pre-allocates all folders, dedicated files, barrel re-exports, shared-slot
 sentinel files, and per-task Context Mind Map (with explicit BLOCKED BY edges)
 + 5-Layer Validation + Multi-Sign-Off cards in topological unblocked-first order.
+
+Supports BOTH L5 implementation tasks AND first-class tier review tasks across
+all 6 hierarchy levels (with higher tiers split into parallel domain review slices):
+  - L5: implement (function / construct)
+  - L4: review_unit
+  - L3: review_story (sliced in parallel)
+  - L2: review_module (sliced in parallel)
+  - L1: review_slice (sliced in parallel)
+  - L0: review_project (sliced in parallel)
 """
 
 from __future__ import annotations
@@ -20,6 +29,21 @@ COMMENT_PREFIX = {
     "go": "//", "kotlin": "//", "swift": "//", "python": "#", "py": "#",
 }
 
+REVIEW_TASK_TYPES = {
+    "review_unit",
+    "review_story",
+    "review_module",
+    "review_slice",
+    "review_project",
+}
+
+DEFAULT_HIGHER_TIER_REVIEW_SLICES = [
+    {"slug": "design-architecture", "label": "Design, Contracts & Folder Architecture"},
+    {"slug": "core-implementation", "label": "Core Domain / Compute / GPU Code"},
+    {"slug": "linking-integration", "label": "Cross-Module Linking & Integration"},
+    {"slug": "security-validation", "label": "Security, Complexity & 5-Layer Validation"},
+]
+
 
 def sanitize_ident(node_id: str) -> str:
     ident = re.sub(r"[^a-zA-Z0-9_]", "_", node_id).lower()
@@ -31,19 +55,24 @@ def slot_markers(language: str, node_id: str) -> tuple[str, str]:
     return f"{prefix} @slot:begin {node_id}", f"{prefix} @slot:end {node_id}"
 
 
+def is_review_task(task: dict[str, Any]) -> bool:
+    ttype = str(task.get("task_type", "implement")).lower()
+    return ttype in REVIEW_TASK_TYPES or task.get("write_mode") == "review_only"
+
+
 def make_typed_hole(task: dict[str, Any]) -> str:
     lang = task.get("language", "rust").lower()
     node_id = task["node_id"]
     sig = task.get("signature", "").strip()
     if lang == "rust":
         header = sig or f"pub fn {sanitize_ident(node_id)}()"
-        return f"// Pre-allocated GPU lane: {node_id}\n{header} {{\n    todo!(\"{node_id}\")\n}}\n"
+        return f'// Pre-allocated GPU lane: {node_id}\n{header} {{\n    todo!("{node_id}")\n}}\n'
     if lang in ("ts", "typescript", "js", "javascript"):
         header = sig or f"export function {sanitize_ident(node_id)}(): never"
-        return f"// Pre-allocated GPU lane: {node_id}\n{header} {{\n  throw new Error(\"TODO:{node_id}\");\n}}\n"
+        return f'// Pre-allocated GPU lane: {node_id}\n{header} {{\n  throw new Error("TODO:{node_id}");\n}}\n'
     if lang in ("python", "py"):
         header = sig or f"def {sanitize_ident(node_id)}():"
-        return f"# Pre-allocated GPU lane: {node_id}\n{header}\n    raise NotImplementedError(\"{node_id}\")\n"
+        return f'# Pre-allocated GPU lane: {node_id}\n{header}\n    raise NotImplementedError("{node_id}")\n'
     return f"// Pre-allocated GPU lane: {node_id}\n"
 
 
@@ -75,9 +104,131 @@ def write_barrel(barrel_dir: Path, language: str, module_names: list[str], dry_r
     return target
 
 
+def auto_wire_tier_reviews(
+    tasks: list[dict[str, Any]],
+    project_name: str = "project",
+    review_slices: list[dict[str, str]] | None = None,
+) -> list[dict[str, Any]]:
+    """Synthesize L4 Unit -> L3 Story -> L2 Module -> L1 Slice -> L0 Project review tasks
+    from hierarchy metadata on L5 tasks, splitting higher tiers into parallel domain slices."""
+    existing_ids = {t["node_id"] for t in tasks}
+    augmented = list(tasks)
+
+    by_unit: dict[str, list[str]] = {}
+    unit_to_story: dict[str, str] = {}
+    by_story: dict[str, list[str]] = {}
+    story_to_module: dict[str, str] = {}
+    by_module: dict[str, list[str]] = {}
+    module_to_slice: dict[str, str] = {}
+    by_slice: dict[str, list[str]] = {}
+
+    for t in tasks:
+        if is_review_task(t):
+            continue
+        nid = t["node_id"]
+        uid = t.get("unit_id")
+        sid = t.get("story_id")
+        mid = t.get("module_id")
+        slid = t.get("slice_id")
+        if uid:
+            by_unit.setdefault(uid, []).append(nid)
+            if sid:
+                unit_to_story[uid] = sid
+        elif sid:
+            by_story.setdefault(sid, []).append(nid)
+        if sid and mid:
+            story_to_module[sid] = mid
+        if mid and slid:
+            module_to_slice[mid] = slid
+
+    slices = review_slices or DEFAULT_HIGHER_TIER_REVIEW_SLICES
+
+    def _add_review(
+        node_id: str,
+        tier: str,
+        task_type: str,
+        title: str,
+        deps: list[str],
+        req_rev: int,
+        review_slice: str | None = None,
+    ) -> str:
+        if node_id not in existing_ids and deps:
+            existing_ids.add(node_id)
+            augmented.append({
+                "node_id": node_id,
+                "tier": tier,
+                "task_type": task_type,
+                "review_slice": review_slice,
+                "write_mode": "review_only",
+                "title": title,
+                "file_path": f"docs/reviews/{node_id}.md",
+                "depends_on": sorted(set(deps)),
+                "required_reviewers": req_rev,
+            })
+        return node_id
+
+    def _add_sliced_reviews(
+        base_id: str,
+        tier: str,
+        task_type: str,
+        base_title: str,
+        deps: list[str],
+        req_rev: int,
+    ) -> list[str]:
+        created_ids: list[str] = []
+        for sl in slices:
+            slug = sanitize_ident(sl["slug"]).replace("_", "-")
+            label = sl.get("label", sl["slug"])
+            rid = f"{base_id}--{slug}"
+            _add_review(rid, tier, task_type, f"{base_title} [{label}]", deps, req_rev, review_slice=slug)
+            created_ids.append(rid)
+        return created_ids
+
+    for uid, fn_ids in sorted(by_unit.items()):
+        rid = f"review-unit-{uid}"
+        _add_review(rid, "L4", "review_unit", f"Unit Review: {uid}", fn_ids, 1)
+        sid = unit_to_story.get(uid)
+        if sid:
+            by_story.setdefault(sid, []).append(rid)
+
+    story_review_ids: list[str] = []
+    for sid, child_ids in sorted(by_story.items()):
+        rids = _add_sliced_reviews(f"review-story-{sid}", "L3", "review_story", f"User Story Review: {sid}", child_ids, 1)
+        story_review_ids.extend(rids)
+        mid = story_to_module.get(sid)
+        if mid:
+            by_module.setdefault(mid, []).extend(rids)
+
+    module_review_ids: list[str] = []
+    for mid, child_ids in sorted(by_module.items()):
+        rids = _add_sliced_reviews(f"review-module-{mid}", "L2", "review_module", f"Module Review: {mid}", child_ids, 1)
+        module_review_ids.extend(rids)
+        slid = module_to_slice.get(mid)
+        if slid:
+            by_slice.setdefault(slid, []).extend(rids)
+
+    slice_review_ids: list[str] = []
+    for slid, child_ids in sorted(by_slice.items()):
+        rids = _add_sliced_reviews(f"review-slice-{slid}", "L1", "review_slice", f"Slice Review: {slid}", child_ids, 1)
+        slice_review_ids.extend(rids)
+
+    top_deps = slice_review_ids or module_review_ids or story_review_ids
+    if top_deps:
+        _add_sliced_reviews(
+            f"review-project-{sanitize_ident(project_name)}",
+            "L0",
+            "review_project",
+            f"Whole-Project Review: {project_name}",
+            top_deps,
+            2,
+        )
+
+    return augmented
+
+
 def compute_topological_waves(tasks: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, list[str]]]:
     """Order tasks so unblocked (Wave 0) & highest-fanout blockers come FIRST,
-    and tasks BLOCKED BY other tasks are pushed to later waves at the end."""
+    and tasks BLOCKED BY other tasks (including L4/L3/L2/L1/L0 reviews) are pushed to later waves."""
     by_id = {t["node_id"]: t for t in tasks}
     used_by: dict[str, list[str]] = {t["node_id"]: [] for t in tasks}
     in_degree: dict[str, int] = {t["node_id"]: 0 for t in tasks}
@@ -128,8 +279,10 @@ def render_task_card(task: dict[str, Any], used_by: list[str], wave_idx: int, or
     nid = task["node_id"]
     cur_id = sanitize_ident(nid)
     blockers = list(task.get("depends_on", []))
+    task_type = task.get("task_type", "implement")
+    review_slice = task.get("review_slice") or "—"
     pats = ", ".join(f"`{p}`" for p in task.get("shared_patterns", [])) or "_none_"
-    marker = task.get("slot_marker") or "N/A (dedicated_file)"
+    marker = task.get("slot_marker") or ("N/A (review_only)" if is_review_task(task) else "N/A (dedicated_file)")
     req_rev = int(task.get("required_reviewers", 1))
 
     if blockers:
@@ -142,12 +295,12 @@ def render_task_card(task: dict[str, Any], used_by: list[str], wave_idx: int, or
 
     mm_lines = ["flowchart LR"]
     if blockers:
-        mm_lines.append(f'  {cur_id}["{nid} (Wave {wave_idx} · BLOCKED)"]')
+        mm_lines.append(f'  {cur_id}["{nid} ({task_type} · Wave {wave_idx} · BLOCKED)"]')
         for b in blockers:
             bid = sanitize_ident(b)
             mm_lines.append(f'  {bid}["Blocker: {b}"] -->|"BLOCKED BY (must finish first)"| {cur_id}')
     else:
-        mm_lines.append(f'  {cur_id}["{nid} (Wave 0 · READY NOW)"]')
+        mm_lines.append(f'  {cur_id}["{nid} ({task_type} · Wave 0 · READY NOW)"]')
     for nxt in used_by:
         xid = sanitize_ident(nxt)
         mm_lines.append(f'  {cur_id} -->|"UNBLOCKS"| {xid}["Downstream: {nxt}"]')
@@ -161,15 +314,15 @@ def render_task_card(task: dict[str, Any], used_by: list[str], wave_idx: int, or
         ("L2 · Domain Invariants", val.get("l2_domain_invariants", "Enforce contract state transitions and idempotency.")),
         ("L3 · Security & Boundaries", val.get("l3_security_boundaries", "Enforce auth, constant-time checks, and untrusted input sanitization.")),
         ("L4 · Performance & Concurrency", val.get("l4_performance_concurrency", "Respect <50ms budget and zero shared mutable state.")),
-        ("L5 · Contract & Downstream Fit", val.get("l5_contract_downstream", f"Preserve exact types required by: {', '.join(used_by) or 'parent unit'}.")),
+        ("L5 · Contract & Downstream Fit", val.get("l5_contract_downstream", f"Preserve exact types required by: {', '.join(used_by) or 'parent tier'}.")),
     ]
     val_md = "\n".join(f"| **{k}** | {v} |" for k, v in val_rows)
 
     scenarios = task.get("critical_scenarios") or [
-        {"id": "SC-01", "category": "happy", "given": "Valid canonical input", "when": f"Invoke `{nid}`", "expected_then": "Returns expected Ok result", "golden_vector": "vec_happy_01"},
-        {"id": "SC-02", "category": "edge", "given": "Boundary / empty / max-size input", "when": f"Invoke `{nid}`", "expected_then": "Handled cleanly without panic", "golden_vector": "vec_edge_01"},
-        {"id": "SC-03", "category": "negative", "given": "Malformed or out-of-range input", "when": f"Invoke `{nid}`", "expected_then": "Returns typed error variant", "golden_vector": "vec_neg_01"},
-        {"id": "SC-04", "category": "security", "given": "Untrusted / forged input", "when": f"Invoke `{nid}`", "expected_then": "Rejected safely without leaking secrets", "golden_vector": "vec_sec_01"},
+        {"id": "SC-01", "category": "happy", "given": "Valid canonical input", "when": f"Execute `{nid}`", "expected_then": "Passes all tier checks cleanly", "golden_vector": "vec_happy_01"},
+        {"id": "SC-02", "category": "edge", "given": "Boundary / empty / max-size input", "when": f"Execute `{nid}`", "expected_then": "Handled cleanly without panic", "golden_vector": "vec_edge_01"},
+        {"id": "SC-03", "category": "negative", "given": "Malformed or out-of-range input", "when": f"Execute `{nid}`", "expected_then": "Returns typed error variant", "golden_vector": "vec_neg_01"},
+        {"id": "SC-04", "category": "security", "given": "Untrusted / forged input", "when": f"Execute `{nid}`", "expected_then": "Rejected safely without leaking secrets", "golden_vector": "vec_sec_01"},
     ]
     sc_md = "\n".join(
         f"| `{s.get('id', 'SC')}` | `{s.get('category', 'edge')}` | {s.get('given', '')} | {s.get('when', '')} | {s.get('expected_then', '')} | `{s.get('golden_vector', '—')}` |"
@@ -182,17 +335,19 @@ def render_task_card(task: dict[str, Any], used_by: list[str], wave_idx: int, or
     )
     up_str = ", ".join(f"`{b}`" for b in blockers) or "_none (ready immediately)_"
     down_str = ", ".join(f"`{u}`" for u in used_by) or "_none_"
+    file_path_str = task.get("file_path") or f"docs/reviews/{nid}.md"
 
     return (
         f"# Task Specification, Context Mind Map & Multi-Sign-Off Ledger: `{nid}`\n\n"
         f"{readiness_banner}\n\n"
         f"| Field | Value |\n| :--- | :--- |\n"
         f"| **Task ID** | `{nid}` |\n"
+        f"| **Task Type / Review Slice** | `{task_type}` · `{review_slice}` |\n"
         f"| **Execution Wave / Order** | `Wave {wave_idx}` · Queue Rank `#{order_idx + 1}` |\n"
         f"| **Tier / Parent** | `{task.get('tier', 'L5')}` -> `{task.get('parent_node_id') or 'root'}` |\n"
         f"| **Title** | {task.get('title', nid)} |\n"
-        f"| **Write Mode (Hybrid C)** | `{task.get('write_mode', 'dedicated_file')}` |\n"
-        f"| **Pre-Allocated File** | `{task['file_path']}` |\n"
+        f"| **Write Mode (Hybrid C)** | `{task.get('write_mode', 'review_only' if is_review_task(task) else 'dedicated_file')}` |\n"
+        f"| **Target Path / Scope** | `{file_path_str}` |\n"
         f"| **Slot Marker** | `{marker}` |\n"
         f"| **Shared Patterns** | {pats} |\n"
         f"| **Required Independent Reviewers** | `{req_rev}` |\n\n"
@@ -220,8 +375,21 @@ def render_task_card(task: dict[str, Any], used_by: list[str], wave_idx: int, or
     )
 
 
-def materialize(blueprint: dict[str, Any], repo_root: Path, dry_run: bool = False, force: bool = False) -> dict[str, Any]:
+def materialize(
+    blueprint: dict[str, Any],
+    repo_root: Path,
+    dry_run: bool = False,
+    force: bool = False,
+    auto_tier_reviews: bool = False,
+) -> dict[str, Any]:
     raw_tasks = blueprint.get("tasks") or blueprint.get("items") or []
+    if auto_tier_reviews or blueprint.get("auto_tier_reviews", False):
+        raw_tasks = auto_wire_tier_reviews(
+            raw_tasks,
+            project_name=str(blueprint.get("project", "project")),
+            review_slices=blueprint.get("review_slices"),
+        )
+
     ordered_tasks, wave_map, used_by_map = compute_topological_waves(raw_tasks)
 
     created_files: list[str] = []
@@ -237,19 +405,24 @@ def materialize(blueprint: dict[str, Any], repo_root: Path, dry_run: bool = Fals
     for order_idx, task in enumerate(ordered_tasks):
         node_id = task["node_id"]
         wave_idx = wave_map[node_id]
-        write_mode = task.get("write_mode", "dedicated_file")
-        file_path = repo_root / task["file_path"]
+        task_type = task.get("task_type", "implement")
+        review_only = is_review_task(task)
+        write_mode = "review_only" if review_only else task.get("write_mode", "dedicated_file")
+        rel_file_path = task.get("file_path") or f"docs/reviews/{node_id}.md"
+        file_path = repo_root / rel_file_path
         lang = task.get("language", "rust")
         begin_m, end_m = slot_markers(lang, node_id)
 
-        if write_mode == "dedicated_file":
+        if write_mode == "review_only":
+            slot_marker_val = None
+        elif write_mode == "dedicated_file":
             if file_path.exists() and not force:
-                skipped_files.append(str(task["file_path"]))
+                skipped_files.append(str(rel_file_path))
             else:
                 if not dry_run:
                     file_path.parent.mkdir(parents=True, exist_ok=True)
                     file_path.write_text(make_typed_hole(task), encoding="utf-8")
-                created_files.append(str(task["file_path"]))
+                created_files.append(str(rel_file_path))
             if task.get("auto_barrel", True):
                 barrels.setdefault((file_path.parent, lang), []).append(file_path.stem)
             slot_marker_val = None
@@ -264,7 +437,7 @@ def materialize(blueprint: dict[str, Any], repo_root: Path, dry_run: bool = Fals
         if not dry_run and (force or not card_path.exists()):
             card_path.parent.mkdir(parents=True, exist_ok=True)
             card_path.write_text(
-                render_task_card({**task, "slot_marker": slot_marker_val}, downstream, wave_idx, order_idx),
+                render_task_card({**task, "slot_marker": slot_marker_val, "write_mode": write_mode}, downstream, wave_idx, order_idx),
                 encoding="utf-8",
             )
 
@@ -273,6 +446,8 @@ def materialize(blueprint: dict[str, Any], repo_root: Path, dry_run: bool = Fals
 
         manifest_tasks.append({
             "task_id": node_id,
+            "task_type": task_type,
+            "review_slice": task.get("review_slice"),
             "wave": wave_idx,
             "order_index": order_idx,
             "tier": task.get("tier", "L5"),
@@ -280,7 +455,7 @@ def materialize(blueprint: dict[str, Any], repo_root: Path, dry_run: bool = Fals
             "title": task.get("title", node_id),
             "language": lang,
             "write_mode": write_mode,
-            "file_path": task["file_path"],
+            "file_path": rel_file_path,
             "slot_marker": slot_marker_val,
             "slot_begin": begin_m if write_mode == "shared_slot" else None,
             "slot_end": end_m if write_mode == "shared_slot" else None,
@@ -316,13 +491,15 @@ def materialize(blueprint: dict[str, Any], repo_root: Path, dry_run: bool = Fals
             barrel_files.append(str(bfile.relative_to(repo_root)))
 
     manifest = {
-        "schema_version": "2.2.1",
+        "schema_version": "2.2.3",
         "write_isolation": "hybrid_c",
-        "scheduling_policy": "unblocked_wave0_first_fanout_desc",
+        "scheduling_policy": "unblocked_wave0_first_fanout_desc_with_sliced_tier_reviews",
         "project": blueprint.get("project", "unknown"),
         "tasks": manifest_tasks,
         "summary": {
             "total_tasks": len(manifest_tasks),
+            "implement_tasks": sum(1 for t in manifest_tasks if t["write_mode"] != "review_only"),
+            "tier_review_tasks": sum(1 for t in manifest_tasks if t["write_mode"] == "review_only"),
             "waves": max(wave_map.values(), default=0) + 1,
             "created_files": created_files,
             "skipped_files": skipped_files,
@@ -337,14 +514,21 @@ def materialize(blueprint: dict[str, Any], repo_root: Path, dry_run: bool = Fals
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Zero-AI Hybrid C Blueprint Materializer")
+    parser = argparse.ArgumentParser(description="Zero-AI Hybrid C Blueprint Materializer (v2.2.3)")
     parser.add_argument("--blueprint", required=True)
     parser.add_argument("--repo-root", default=".")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--force", action="store_true")
+    parser.add_argument("--auto-tier-reviews", action="store_true")
     args = parser.parse_args()
     bp = json.loads(Path(args.blueprint).read_text(encoding="utf-8"))
-    manifest = materialize(bp, Path(args.repo_root).resolve(), dry_run=args.dry_run, force=args.force)
+    manifest = materialize(
+        bp,
+        Path(args.repo_root).resolve(),
+        dry_run=args.dry_run,
+        force=args.force,
+        auto_tier_reviews=args.auto_tier_reviews,
+    )
     print(json.dumps(manifest["summary"], indent=2))
 
 
